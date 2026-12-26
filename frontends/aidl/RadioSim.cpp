@@ -240,6 +240,14 @@ RadioSim::RadioSim(std::shared_ptr<Stack> stack) : stack_(std::move(stack))
         }
         const Bytes data = fromHex(iccIo.data).value_or(Bytes{});
         const SimApp *app = findApp(*core, iccIo.aid);
+        // TelephonyManager.iccExchangeSimIO names no application, and the modem
+        // refuses the access without one: the USIM is meant
+        if (!app && iccIo.aid.empty())
+            for (const SimApp &a : core->sim.apps())
+                if (a.type == kSimAppUsim) {
+                    app = &a;
+                    break;
+                }
         core->sim.io(static_cast<uint8_t>(iccIo.command), static_cast<uint16_t>(iccIo.fileId),
                      parsePath(iccIo.path), static_cast<uint8_t>(iccIo.p1),
                      static_cast<uint8_t>(iccIo.p2), static_cast<uint8_t>(iccIo.p3), data, app,
