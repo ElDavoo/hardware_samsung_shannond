@@ -75,6 +75,16 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         size_t n = data[2] | (data[3] & 7) << 8;
         const uint16_t command = kCommands[data[0] % std::size(kCommands)];
         const bool answers = data[1] & 1;
+        // Questions of the user's side, whose answers come later
+        switch (data[1] >> 1 & 7) {
+        case 1: sim.enterPin("1234", [](bool, int) {}); break;
+        case 2: sim.enterPuk("12345678", "1234", [](bool, int) {}); break;
+        case 3: sim.changePin("1234", "4321", [](bool, int) {}); break;
+        case 4: sim.setPinLock(data[1] & 16, "1234", [](bool, int) {}); break;
+        case 5: sim.pinLock([](std::optional<bool>) {}); break;
+        case 6: sim.withImsi([](const std::string &) {}); break;
+        default: break;
+        }
 
         data += 4;
         size -= 4;

@@ -68,6 +68,14 @@ public:
     // linear fixed ones (records of one length). Others read as "abc".
     std::map<uint16_t, Bytes> simBinary{{0x2fe2, {0x98, 0x24, 0x20, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf1}}};
     std::map<uint16_t, std::vector<Bytes>> simRecords;
+    // The card's PIN: boot() asks for it if pinLock is set
+    std::string pin = "1234", puk = "12345678";
+    bool pinLock = false, pinVerified = false;
+    int pinAttempts = 3, pukAttempts = 10;
+    // So often the modem does not know the IMSI yet when asked
+    int imsiNotYet = 0;
+    // Whether the modem names the card's applications before the PIN
+    bool appsWhileLocked = true;
     // Whether the card has an ISIM next to its USIM
     bool hasIsim = true;
     // What the LTE cell says about voice over PS
@@ -92,6 +100,8 @@ private:
     void readRfs();
     void handle(const Message &request);
     void ack(const Message &request, bool ok = true);
+    void pinNow();
+    bool tryPin(const std::string &tried);
     void respond(const Message &request, const Bytes &data);
     void sendRegistration(uint8_t domain, uint8_t aseq);
     Bytes callList() const;

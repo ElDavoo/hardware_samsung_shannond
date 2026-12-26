@@ -51,6 +51,10 @@ Cross build for the phone's Alpine: `cmake/alpine-aarch64.cmake` with
 Safety: nothing dials, sends an SMS or enters a PIN unless a front end asks
 for it; the NV store is pointed at a working copy, not at the EFS partition.
 
-Not done: IMS (the hooks are in `Sim` and `Data`:
-AKA, ISIM files, P-CSCF), Wi-Fi calling (data calls carry the access type so
-it can be added), supplementary services, USSD, cell broadcast.
+The SIM's PIN: Android asks for it on the lock screen, with the attempts that
+are left; PUK, changing the PIN and switching the question on and off work the
+same way. Calls over LTE (IMS, `core/ims`), supplementary services, USSD, the
+SIM toolkit and cell broadcast are in the code as well.
+
+Not done: Wi-Fi calling (data calls carry the access type so it can be added),
+text telephones (TTY), PIN2 and fixed dialling, unlocking a network lock.

@@ -60,6 +60,11 @@ sim::PinState pin1State(uint8_t raw, bool ready)
     }
 }
 
+RadioResponseInfo pinResult(int32_t serial, bool success)
+{
+    return success ? ok(serial) : responseInfo(serial, RadioError::PASSWORD_INCORRECT);
+}
+
 sim::PinState pin2State(uint8_t raw)
 {
     switch (raw) {
@@ -166,7 +171,13 @@ RadioSim::RadioSim(std::shared_ptr<Stack> stack) : stack_(std::move(stack))
             default: break;
             }
 
-            const auto &apps = core->sim.apps();
+            // Locked, the modem may not name the applications yet. Android needs
+            // one to ask for the code, so there is always the usual one
+            auto apps = core->sim.apps();
+            const bool locked = state == SimState::PinRequired || state == SimState::PukRequired ||
+                                state == SimState::PermanentlyBlocked;
+            if (apps.empty() && locked)
+                apps.push_back({.type = kSimAppUsim, .aid = {}, .pin1State = 1, .pin2State = 0xff});
             for (size_t i = 0; i < apps.size(); i++) {
                 sim::AppStatus app;
                 app.appType = androidAppType(apps[i].type);
@@ -178,6 +189,9 @@ RadioSim::RadioSim(std::shared_ptr<Stack> stack) : stack_(std::move(stack))
                 app.aidPtr = toHex(apps[i].aid);
                 app.pin1 = state == SimState::PermanentlyBlocked
                                    ? sim::PinState::ENABLED_PERM_BLOCKED
+                           : state == SimState::PinRequired ? sim::PinState::ENABLED_NOT_VERIFIED
+                           : state == SimState::PukRequired
+                                   ? sim::PinState::ENABLED_BLOCKED
                                    : pin1State(apps[i].pin1State, state == SimState::Ready);
                 app.pin2 = pin2State(apps[i].pin2State);
                 status.applications.push_back(app);
@@ -203,13 +217,15 @@ RadioSim::RadioSim(std::shared_ptr<Stack> stack) : stack_(std::move(stack))
 {
     (void)aid;  // the IMSI is the USIM's; the ISIM has none
     stack_->post([this, serial](Core *core) {
-        auto r = response();
-        if (!r)
-            return;
-        if (!core || core->sim.imsi().empty())
-            r->getImsiForAppResponse(notAvailable(serial), "");
+        auto answer = [this, serial](const std::string &imsi) {
+            if (auto r = response())
+                r->getImsiForAppResponse(imsi.empty() ? notAvailable(serial) : ok(serial), imsi);
+        };
+        // The framework asks as soon as the card is unlocked, and only once
+        if (core)
+            core->sim.withImsi(answer);
         else
-            r->getImsiForAppResponse(ok(serial), core->sim.imsi());
+            answer("");
     });
     return ::ndk::ScopedAStatus::ok();
 }
@@ -424,11 +440,44 @@ void RadioSim::transmit(int32_t serial, const sim::SimApdu &message, bool logica
                 r->supplyIccPinForAppResponse(notAvailable(serial), -1);
             return;
         }
-        core->sim.enterPin(pin, [this, serial](bool success) {
+        core->sim.enterPin(pin, [this, serial](bool success, int attempts) {
             if (auto r = response())
-                r->supplyIccPinForAppResponse(
-                        success ? ok(serial) : responseInfo(serial, RadioError::PASSWORD_INCORRECT), -1);
+                r->supplyIccPinForAppResponse(pinResult(serial, success), attempts);
         });
+    });
+    return ::ndk::ScopedAStatus::ok();
+}
+
+::ndk::ScopedAStatus RadioSim::supplyIccPukForApp(int32_t serial, const std::string &puk,
+                                                  const std::string &pin, const std::string &aid)
+{
+    (void)aid;
+    stack_->post([this, serial, puk, pin](Core *core) {
+        auto answer = [this, serial](bool success, int attempts) {
+            if (auto r = response())
+                r->supplyIccPukForAppResponse(pinResult(serial, success), attempts);
+        };
+        if (core)
+            core->sim.enterPuk(puk, pin, answer);
+        else if (auto r = response())
+            r->supplyIccPukForAppResponse(notAvailable(serial), -1);
+    });
+    return ::ndk::ScopedAStatus::ok();
+}
+
+::ndk::ScopedAStatus RadioSim::changeIccPinForApp(int32_t serial, const std::string &oldPin,
+                                                  const std::string &newPin, const std::string &aid)
+{
+    (void)aid;
+    stack_->post([this, serial, oldPin, newPin](Core *core) {
+        auto answer = [this, serial](bool success, int attempts) {
+            if (auto r = response())
+                r->changeIccPinForAppResponse(pinResult(serial, success), attempts);
+        };
+        if (core)
+            core->sim.changePin(oldPin, newPin, answer);
+        else if (auto r = response())
+            r->changeIccPinForAppResponse(notAvailable(serial), -1);
     });
     return ::ndk::ScopedAStatus::ok();
 }
@@ -456,6 +505,15 @@ void RadioSim::transmit(int32_t serial, const sim::SimApdu &message, bool logica
             });
             return;
         }
+        if (facility == "SC" && core->sim.state() == SimState::Ready) {
+            core->sim.pinLock([this, serial, core](std::optional<bool> on) {
+                const auto &apps = core->sim.apps();
+                if (auto r = response())
+                    r->getFacilityLockForAppResponse(
+                            ok(serial), on ? *on : !apps.empty() && apps[0].pin1State != 0);
+            });
+            return;
+        }
         int32_t locked = 0;
         if (facility == "SC" && !core->sim.apps().empty())
             locked = core->sim.apps()[0].pin1State == 0 ? 0 : 1;
@@ -468,10 +526,17 @@ void RadioSim::transmit(int32_t serial, const sim::SimApdu &message, bool logica
                                                      bool lockState, const std::string &password,
                                                      int32_t serviceClass, const std::string &appId)
 {
-    // Call barring only; the SIM's own locks need the PIN, which is
-    // never sent from here
+    // Call barring, and whether the card asks for its PIN ("SC"); the password
+    // is what the user typed for this
     (void)appId;
     stack_->post([this, serial, facility, lockState, password, serviceClass](Core *core) {
+        if (core && facility == "SC") {
+            core->sim.setPinLock(lockState, password, [this, serial](bool success, int attempts) {
+                if (auto r = response())
+                    r->setFacilityLockForAppResponse(pinResult(serial, success), attempts);
+            });
+            return;
+        }
         if (!core || !Ss::isBarringFacility(facility)) {
             if (auto r = response())
                 r->setFacilityLockForAppResponse(core ? notSupported(serial) : notAvailable(serial), -1);

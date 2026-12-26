@@ -103,6 +103,79 @@ TEST(sim_toolkit_commands_wait_for_the_client)
     CHECK(std::equal(response.begin(), response.end(), request.data.begin() + 1));
 }
 
+TEST(sim_with_a_pin_is_unlocked_and_its_pin_changed)
+{
+    for (bool early : {true, false}) {
+        Stack s;
+        s.fake.pinLock = true;
+        s.fake.appsWhileLocked = early;
+        s.fake.imsiNotYet = 3;
+        s.fake.boot();
+        CHECK(s.loop.runUntil([&] { return s.sim.state() == SimState::PinRequired; }));
+        s.loop.runUntil([&] { return !s.sim.apps().empty(); }, std::chrono::milliseconds(50));
+        CHECK(s.sim.apps().empty() == !early);
+
+        // After a restart of the daemon the modem does not announce the number
+        s.sim.query();
+        s.fake.pinStatus(IPC_SEC_PIN_STATUS_LOCK_SC, IPC_SEC_FACILITY_LOCK_TYPE_SC_PIN1_REQ);
+        std::optional<bool> done;
+        int left = -2;
+        auto result = [&](bool ok, int attempts) { done = ok; left = attempts; };
+        auto answered = [&] { return done.has_value(); };
+
+        // What cannot be a PIN never reaches the card
+        for (const char *bad : {"", "123", "123456789", "12a4"}) {
+            done.reset();
+            s.sim.enterPin(bad, result);
+            CHECK(done && !*done);
+        }
+        CHECK(s.fake.pinAttempts == 3);
+
+        done.reset();
+        s.sim.enterPin("0000", result);
+        CHECK(s.loop.runUntil(answered));
+        CHECK(!*done && left == 2 && s.sim.state() == SimState::PinRequired);
+
+        // Blocked after three, then the PUK sets a new one
+        for (int i = 0; i < 2; i++) {
+            done.reset();
+            s.sim.enterPin("0000", result);
+            CHECK(s.loop.runUntil(answered));
+        }
+        CHECK(!*done && left == 10);
+        CHECK(s.loop.runUntil([&] { return s.sim.state() == SimState::PukRequired; }));
+        done.reset();
+        s.sim.enterPuk("87654321", "4321", result);
+        CHECK(s.loop.runUntil(answered));
+        CHECK(!*done && left == 9);
+        done.reset();
+        s.sim.enterPuk("12345678", "4321", result);
+        CHECK(s.loop.runUntil(answered));
+        CHECK(*done);
+        CHECK(s.loop.runUntil([&] { return s.sim.state() == SimState::Ready && !s.sim.apps().empty(); }));
+
+        // Asked at once, as the framework does, the IMSI comes when it is there
+        std::optional<std::string> imsi;
+        s.sim.withImsi([&](const std::string &v) { imsi = v; });
+        CHECK(s.loop.runUntil([&] { return imsi.has_value(); }, std::chrono::seconds(5)));
+        CHECK(!imsi->empty() && *imsi == s.sim.imsi());
+
+        done.reset();
+        s.sim.changePin("4321", "998877", result);
+        CHECK(s.loop.runUntil(answered));
+        CHECK(*done && s.fake.pin == "998877");
+
+        std::optional<bool> on;
+        s.sim.pinLock([&](std::optional<bool> v) { on = v; });
+        CHECK(s.loop.runUntil([&] { return on.has_value(); }));
+        CHECK(*on);
+        done.reset();
+        s.sim.setPinLock(false, "998877", result);
+        CHECK(s.loop.runUntil(answered));
+        CHECK(*done && !s.fake.pinLock);
+    }
+}
+
 TEST(sim_toolkit_envelope_returns_the_cards_answer)
 {
     for (bool withSequence : {true, false}) {

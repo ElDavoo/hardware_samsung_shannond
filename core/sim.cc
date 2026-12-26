@@ -69,6 +69,23 @@ void Sim::query()
     modem_.request(IPC_SEC_PIN_STATUS, IPC_TYPE_GET);
 }
 
+void Sim::withImsi(std::function<void(const std::string &)> done, int tries)
+{
+    if (!imsi_.empty() || state_ != SimState::Ready || tries <= 0) {
+        done(imsi_);
+        return;
+    }
+    modem_.request(IPC_MISC_ME_IMSI, IPC_TYPE_GET, {}, [this, done, tries](const Result &) {
+        // The listener has stored it by now if it was in the answer
+        if (!imsi_.empty()) {
+            done(imsi_);
+            return;
+        }
+        modem_.loop().after(std::chrono::milliseconds(300),
+                            [this, done, tries] { withImsi(done, tries - 1); });
+    });
+}
+
 void Sim::readIccid()
 {
     const SimApp *app = apps_.empty() ? nullptr : &apps_.front();
@@ -106,6 +123,13 @@ void Sim::setState(SimState state)
             // after a take-over, read it from the card (EF ICCID, 2FE2
             // under the MF), through the USIM as the framework's reads go
             // (Android needs it in the card status for the subscription)
+            if (queried_ && iccid_.empty())
+                readIccid();
+        });
+    } else if (state == SimState::PinRequired || state == SimState::PukRequired) {
+        // Android asks for the code only if it knows of an application and the
+        // card's number, which can be read before that, too
+        refreshApps([this](bool) {
             if (queried_ && iccid_.empty())
                 readIccid();
         });
@@ -280,15 +304,95 @@ void Sim::authenticate(uint8_t type, const Bytes &rand, const Bytes &autn,
     });
 }
 
-void Sim::enterPin(const std::string &pin, std::function<void(bool)> done)
+bool Sim::validPin(const std::string &pin)
+{
+    return pin.size() >= 4 && pin.size() <= 8 &&
+           std::all_of(pin.begin(), pin.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// After a refusal, asks how many attempts are left (of the PIN, or of the PUK
+// once the PIN is blocked)
+Sim::PinResult Sim::withAttempts(PinResult done)
+{
+    return [this, done](bool ok, int) {
+        ipc_sec_lock_information_request_data request;
+        if (ok || ipc_sec_lock_information_setup(&request, IPC_SEC_PIN_TYPE_PIN1) < 0) {
+            done(ok, -1);
+            return;
+        }
+        modem_.request(IPC_SEC_LOCK_INFORMATION, IPC_TYPE_GET, request, [done](const Result &r) {
+            auto info = r.ok && r.response
+                                ? r.response->as<ipc_sec_lock_information_response_data>()
+                                : std::nullopt;
+            done(false, info && info->retry_count <= 10 ? info->retry_count : -1);
+        });
+    };
+}
+
+void Sim::enterPin(const std::string &pin, PinResult done)
 {
     ipc_sec_pin_status_request_data request;
-    if (ipc_sec_pin_status_setup(&request, IPC_SEC_PIN_TYPE_PIN1, pin.c_str(), nullptr) < 0) {
-        done(false);
+    if (!validPin(pin) ||
+        ipc_sec_pin_status_setup(&request, IPC_SEC_PIN_TYPE_PIN1, pin.c_str(), nullptr) < 0) {
+        done(false, -1);
         return;
     }
     modem_.request(IPC_SEC_PIN_STATUS, IPC_TYPE_SET, request,
-                   [done](const Result &r) { done(r.ok); });
+                   [done = withAttempts(done)](const Result &r) { done(r.ok, -1); });
+}
+
+void Sim::enterPuk(const std::string &puk, const std::string &newPin, PinResult done)
+{
+    ipc_sec_pin_status_request_data request;
+    if (puk.size() != 8 || !validPin(puk) || !validPin(newPin) ||
+        ipc_sec_pin_status_setup(&request, IPC_SEC_PIN_TYPE_PIN1, puk.c_str(), newPin.c_str()) < 0) {
+        done(false, -1);
+        return;
+    }
+    modem_.request(IPC_SEC_PIN_STATUS, IPC_TYPE_SET, request,
+                   [done = withAttempts(done)](const Result &r) { done(r.ok, -1); });
+}
+
+void Sim::changePin(const std::string &oldPin, const std::string &newPin, PinResult done)
+{
+    ipc_sec_change_locking_pw_data request;
+    if (!validPin(oldPin) || !validPin(newPin) ||
+        ipc_sec_change_locking_pw_setup(&request, IPC_SEC_FACILITY_TYPE_SC, oldPin.c_str(),
+                                        newPin.c_str()) < 0) {
+        done(false, -1);
+        return;
+    }
+    modem_.request(IPC_SEC_CHANGE_LOCKING_PW, IPC_TYPE_SET, request,
+                   [done = withAttempts(done)](const Result &r) { done(r.ok, -1); });
+}
+
+void Sim::setPinLock(bool on, const std::string &pin, PinResult done)
+{
+    ipc_sec_phone_lock_request_set_data request;
+    if (!validPin(pin) ||
+        ipc_sec_phone_lock_request_set_setup(&request, IPC_SEC_FACILITY_TYPE_SC, on, pin.c_str()) < 0) {
+        done(false, -1);
+        return;
+    }
+    modem_.request(IPC_SEC_PHONE_LOCK, IPC_TYPE_SET, request,
+                   [this, done = withAttempts(done)](const Result &r) {
+                       if (r.ok)
+                           refreshApps({});
+                       done(r.ok, -1);
+                   });
+}
+
+void Sim::pinLock(std::function<void(std::optional<bool>)> done)
+{
+    ipc_sec_phone_lock_request_get_data request{IPC_SEC_FACILITY_TYPE_SC};
+    modem_.request(IPC_SEC_PHONE_LOCK, IPC_TYPE_GET, request, [done](const Result &r) {
+        auto lock = r.ok && r.response ? r.response->as<ipc_sec_phone_lock_response_data>()
+                                       : std::nullopt;
+        if (lock)
+            done(lock->active != 0);
+        else
+            done(std::nullopt);
+    });
 }
 
 }  // namespace shannond

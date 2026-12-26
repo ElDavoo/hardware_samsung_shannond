@@ -101,6 +101,12 @@ class RadioSim : public NotSupportedSim {
                                                      const std::string &aid) override;
     ::ndk::ScopedAStatus supplyIccPinForApp(int32_t serial, const std::string &pin,
                                             const std::string &aid) override;
+    ::ndk::ScopedAStatus supplyIccPukForApp(int32_t serial, const std::string &puk,
+                                            const std::string &pin,
+                                            const std::string &aid) override;
+    ::ndk::ScopedAStatus changeIccPinForApp(int32_t serial, const std::string &oldPin,
+                                            const std::string &newPin,
+                                            const std::string &aid) override;
 
   private:
     void transmit(int32_t serial, const sim::SimApdu &message, bool logical);

@@ -85,9 +85,7 @@ void FakeModem::boot()
 {
     send(IPC_PWR_PHONE_PWR_UP, IPC_TYPE_NOTI, {});
 
-    ipc_sec_pin_status_response_data pin{};
-    pin.status = IPC_SEC_PIN_STATUS_INIT_COMPLETE;
-    send(IPC_SEC_PIN_STATUS, IPC_TYPE_NOTI, toBytes(pin));
+    pinNow();
 
     Bytes iccid = {10, 0x98, 0x32, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf1};
     send(IPC_SEC_SIM_ICCID, IPC_TYPE_NOTI, iccid);
@@ -134,6 +132,25 @@ void FakeModem::limitedService()
         reg.status = IPC_NET_REGISTRATION_STATUS_EMERGENCY;
         send(IPC_NET_REGIST, IPC_TYPE_NOTI, toBytes(reg));
     }
+}
+
+// The card's state as it is now
+void FakeModem::pinNow()
+{
+    if (!pinLock || pinVerified)
+        pinStatus(IPC_SEC_PIN_STATUS_INIT_COMPLETE, 0);
+    else
+        pinStatus(IPC_SEC_PIN_STATUS_LOCK_SC, pinAttempts ? IPC_SEC_FACILITY_LOCK_TYPE_SC_PIN1_REQ
+                                              : pukAttempts ? IPC_SEC_FACILITY_LOCK_TYPE_SC_PUK_REQ
+                                                            : IPC_SEC_FACILITY_LOCK_TYPE_SC_CARD_BLOCKED);
+}
+
+bool FakeModem::tryPin(const std::string &tried)
+{
+    if (!pinAttempts)
+        return false;
+    pinAttempts = tried == pin ? 3 : pinAttempts - 1;
+    return tried == pin;
 }
 
 void FakeModem::pinStatus(uint8_t status, uint8_t facilityLock)
@@ -367,15 +384,68 @@ void FakeModem::handle(const Message &r)
         return;
     case IPC_SEC_PIN_STATUS: {
         if (r.type != IPC_TYPE_GET) {
-            ack(r);
+            auto p = r.as<ipc_sec_pin_status_request_data>();
+            if (!p) {
+                ack(r, false);
+                return;
+            }
+            const std::string first(reinterpret_cast<char *>(p->pin1), p->pin1_length);
+            bool good;
+            if (p->pin2_length) {  // the PUK and a new PIN
+                good = pukAttempts && first == puk;
+                pukAttempts = good ? 10 : std::max(0, pukAttempts - 1);
+                if (good) {
+                    pin.assign(reinterpret_cast<char *>(p->pin2), p->pin2_length);
+                    pinAttempts = 3;
+                }
+            } else {
+                good = tryPin(first);
+            }
+            pinVerified = pinVerified || good;
+            ack(r, good);
+            pinNow();
             return;
         }
-        ipc_sec_pin_status_response_data pin{};
-        pin.status = IPC_SEC_PIN_STATUS_INIT_COMPLETE;
-        respond(r, toBytes(pin));
+        ipc_sec_pin_status_response_data status{};
+        status.status = IPC_SEC_PIN_STATUS_INIT_COMPLETE;
+        respond(r, toBytes(status));
+        return;
+    }
+    case IPC_SEC_PHONE_LOCK: {
+        if (r.type == IPC_TYPE_GET) {
+            respond(r, toBytes(ipc_sec_phone_lock_response_data{IPC_SEC_FACILITY_TYPE_SC, pinLock}));
+            return;
+        }
+        auto p = r.as<ipc_sec_phone_lock_request_set_data>();
+        const bool good = p && tryPin(std::string(reinterpret_cast<char *>(p->password), p->password_length));
+        if (good) {
+            pinLock = p->active;
+            pinVerified = true;
+        }
+        ack(r, good);
+        return;
+    }
+    case IPC_SEC_CHANGE_LOCKING_PW: {
+        auto p = r.as<ipc_sec_change_locking_pw_data>();
+        const bool good = p && tryPin(std::string(reinterpret_cast<char *>(p->password_old), p->password_old_length));
+        if (good)
+            pin.assign(reinterpret_cast<char *>(p->password_new), p->password_new_length);
+        ack(r, good);
+        return;
+    }
+    case IPC_SEC_LOCK_INFORMATION: {
+        ipc_sec_lock_information_response_data info{};
+        info.type = IPC_SEC_PIN_TYPE_PIN1;
+        info.retry_count = pinAttempts ? pinAttempts : pukAttempts;
+        respond(r, toBytes(info));
         return;
     }
     case IPC_MISC_ME_IMSI: {
+        if (imsiNotYet > 0) {
+            imsiNotYet--;
+            ack(r, false);
+            return;
+        }
         Bytes data{static_cast<uint8_t>(sizeof(kImsi) - 1)};
         data.insert(data.end(), kImsi, kImsi + sizeof(kImsi) - 1);
         respond(r, data);
@@ -413,6 +483,10 @@ void FakeModem::handle(const Message &r)
         return;
     }
     case IPC_SEC_SIM_APPS_INFO: {
+        if (pinLock && !pinVerified && !appsWhileLocked) {
+            ack(r, false);
+            return;
+        }
         Bytes data(1 + 2 * sizeof(ipc_sec_sim_app), 0);
         data[0] = hasIsim ? 2 : 1;
         if (!hasIsim)

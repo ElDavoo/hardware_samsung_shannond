@@ -61,6 +61,9 @@ public:
 
     SimState state() const { return state_; }
     const std::string &imsi() const { return imsi_; }
+    // The IMSI as soon as the modem has it (it needs a moment after the PIN),
+    // empty if it does not come
+    void withImsi(std::function<void(const std::string &)> done, int tries = 10);
     const std::string &iccid() const { return iccid_; }
     const std::vector<SimApp> &apps() const { return apps_; }
     // The raw lock of the last IPC_SEC_PIN_STATUS (IPC_SEC_PIN_STATUS_LOCK_*,
@@ -94,8 +97,16 @@ public:
     void authenticate(uint8_t type, const Bytes &rand, const Bytes &autn,
                       std::function<void(std::optional<SimAuthResult>)> done);
 
-    // Only on the user's explicit request
-    void enterPin(const std::string &pin, std::function<void(bool ok)> done);
+    // Only on the user's explicit request. attempts: how many are left, -1 if
+    // the modem does not say
+    using PinResult = std::function<void(bool ok, int attempts)>;
+    static bool validPin(const std::string &pin);  // 4 to 8 digits (TS 31.101, 9.5.1)
+    void enterPin(const std::string &pin, PinResult done);
+    void enterPuk(const std::string &puk, const std::string &newPin, PinResult done);
+    void changePin(const std::string &oldPin, const std::string &newPin, PinResult done);
+    // Whether the card asks for its PIN at the start
+    void setPinLock(bool on, const std::string &pin, PinResult done);
+    void pinLock(std::function<void(std::optional<bool> on)> done);
 
 private:
     void pinStatus(const Message &message);
@@ -110,6 +121,7 @@ private:
     std::string iccid_;
     bool queried_ = false;
     std::vector<SimApp> apps_;
+    PinResult withAttempts(PinResult done);
     uint8_t lockStatus_ = 0;
     uint8_t facilityLock_ = 0;
     std::vector<std::function<void()>> changed_;
