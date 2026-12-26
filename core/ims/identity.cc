@@ -69,4 +69,9 @@ std::string accessNetworkInfo(const std::string &plmn, uint16_t tac, uint32_t ec
     return std::string(tdd ? "3GPP-E-UTRAN-TDD" : "3GPP-E-UTRAN-FDD") + ";utran-cell-id-3gpp=" + plmn + cell;
 }
 
+std::string wlanAccessNetworkInfo(const std::string &country)
+{
+    return "IEEE-802.11;i-wlan-node-id=ffffffffffff" + (country.empty() ? "" : ";country=" + country);
+}
+
 }  // namespace shannond::ims

@@ -182,6 +182,9 @@ TEST(ims_register_and_deregister)
             CHECK(routes.size() == 2);
             CHECK(routes[0] == "<sip:127.0.0.2:" + std::to_string(b.pcscf.portS) + ";lr>");
             CHECK(routes[1] == "<sip:orig@scscf.ims.example;lr>");
+            // The security agreement in every protected request (RFC 3329)
+            CHECK(m.has("Security-Verify") && m.hasOption("Require", "sec-agree") &&
+                  m.hasOption("Proxy-Require", "sec-agree"));
         }
 
     bool stopped = false;
@@ -390,6 +393,58 @@ TEST(ims_brings_up_pdn_registers_and_tells_the_modem)
     CHECK(net == nullptr || ims.endpoint() == nullptr);
     CHECK(!ims.calls().attached() && !ims.calls().dial("+420603123456"));
     CHECK(ims.status().find("no voice over PS") != std::string::npos);
+}
+
+TEST(ims_registers_through_a_wifi_tunnel)
+{
+    EventLoop loop;
+    FakeModem fake{loop};
+    Modem modem{loop, fake.fmtFd(), fake.rfsFd()};
+    Sim sim{modem};
+    Network network{modem};
+    Data data{modem, DataLinks::none()};
+    sim::FakePcscf pcscf{loop, "127.0.0.2", kPcscfPort};
+    fake.volteSupported = false;  // the cell doesn't matter
+
+    Ims::Options o;
+    o.profile = defaultProfile();
+    o.profile->pcscfPort = kPcscfPort;
+    o.profile->localPort = 0;
+    o.profile->portBase = 45400;
+    o.profile->timers.t1 = std::chrono::milliseconds(10);
+    std::string iface;
+    Ims ims(modem, sim, network, data,
+            [&](const DataCall &call) {
+                iface = call.iface;
+                return std::make_unique<sim::FakeImsNetwork>("127.0.0.1");
+            },
+            o);
+    fake.boot();
+    CHECK(loop.runUntil([&] { return sim.state() == SimState::Ready && !sim.imsi().empty(); }));
+    ims.setEnabled(true);
+    CHECK(!ims.registered());
+    ims.setWlan(Ims::Wlan{"ipsec1", {"127.0.0.2"}, "CZ"});
+    CHECK(loop.runUntil([&] { return ims.registered(); }));
+    CHECK(iface == "ipsec1" && !ims.calls().attached());
+    bool access = false;
+    for (const auto &m : pcscf.requests)
+        if (auto pani = m.header("P-Access-Network-Info"))
+            access = *pani == "IEEE-802.11;i-wlan-node-id=ffffffffffff;country=CZ";
+    CHECK(access);
+    // The modem hears of Wi-Fi, and no context of its own was used
+    bool told = false;
+    auto look = [&] {
+        for (const auto &m : fake.received)
+            if (m.command == IPC_IMS_REG_STATE)
+                if (auto d = m.as<ipc_ims_reg_state_data>())
+                    told = d->status == IPC_IMS_REG_STATUS_REGISTERED && d->rat == IPC_IMS_RAT_IWLAN;
+        return told;
+    };
+    CHECK(loop.runUntil(look));
+    for (const auto &m : fake.received)
+        CHECK(m.command != IPC_GPRS_DEFINE_PDP_CONTEXT);
+    ims.setWlan(std::nullopt);
+    CHECK(loop.runUntil([&] { return !ims.registered(); }));
 }
 
 TEST(ims_srvcc_call_list)

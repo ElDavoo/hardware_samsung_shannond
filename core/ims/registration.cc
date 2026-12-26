@@ -660,6 +660,14 @@ void ImsRegistration::decorate(SipMessage &request, bool withRoute) const
         if (!pani.empty())
             request.add("P-Access-Network-Info", pani);
     }
+    // RFC 3329 2.3.1, 24.229 5.1.2A.1.1: every request over the security
+    // associations repeats what the P-CSCF offered. Some don't insist on it,
+    // WindTre's answers 494 without
+    if (sas_ && !securityServer_.empty()) {
+        request.add("Require", "sec-agree");
+        request.add("Proxy-Require", "sec-agree");
+        request.add("Security-Verify", join(securityServer_));
+    }
     if (!params_.userAgent.empty())
         request.add("User-Agent", params_.userAgent);
 }

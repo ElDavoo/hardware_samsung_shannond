@@ -13,6 +13,9 @@ namespace shannond::ims {
 
 namespace {
 
+// No context of the modem's: its own are 1 to 11
+constexpr unsigned kWlanCid = 0xffff;
+
 std::string ipv4String(const std::array<uint8_t, 4> &a)
 {
     char buf[INET_ADDRSTRLEN];
@@ -207,6 +210,28 @@ void Ims::setEnabled(bool enabled)
     evaluate();
 }
 
+void Ims::setWlan(std::optional<Wlan> wlan)
+{
+    const bool same = wlan && wlan_ && wlan->iface == wlan_->iface && wlan->pcscfs == wlan_->pcscfs;
+    wlan_ = std::move(wlan);
+    if (same)
+        return;
+    // What runs belongs to the other access: end it, a tunnel that is gone
+    // without a deregistration
+    if (phase_ != Phase::Off && phase_ != Phase::Stopping) {
+        why_ = wlan_ ? "moving to Wi-Fi" : "the tunnel is gone";
+        log(why_);
+        if (overWlan() && registration_)
+            registration_->abort();
+        stop(!overWlan());
+    }
+    // finishStop() waits before it looks again; a new access is a reason
+    // not to
+    if (phase_ == Phase::Off)
+        retry_.cancel();
+    evaluate();
+}
+
 std::optional<ImsProfile> Ims::currentProfile() const
 {
     if (options_.profile)
@@ -224,6 +249,10 @@ bool Ims::wanted(std::string &why) const
         why = "VoLTE off";
     else if (sim_.state() != SimState::Ready || sim_.imsi().empty())
         why = "SIM not ready";
+    else if (wlan_ && !currentProfile())
+        why = "no IMS profile for this SIM";
+    else if (wlan_)
+        return true;  // the gateway decides, no cell is needed
     else if (!shannond::registered(data.state))
         why = "not registered";
     else if (data.tech != AccessTech::Lte)
@@ -281,6 +310,23 @@ void Ims::evaluate()
     if (phase_ != Phase::Off || timer_ || retry_.active())
         return;
     profile_ = currentProfile();
+    if (wlan_) {
+        DataCall call;
+        call.cid = kWlanCid;
+        call.iface = wlan_->iface;
+        call.access = AccessTech::Iwlan;
+        call.active = call.ims = true;
+        for (const auto &a : wlan_->pcscfs) {
+            std::array<uint8_t, 4> v4;
+            std::array<uint8_t, 16> v6;
+            if (inet_pton(AF_INET, a.c_str(), v4.data()) == 1)
+                call.pcscf4.push_back(v4);
+            else if (inet_pton(AF_INET6, a.c_str(), v6.data()) == 1)
+                call.pcscf6.push_back(v6);
+        }
+        pdnUp(call);
+        return;
+    }
     if (options_.ownPdn) {
         connectPdn(*profile_);
         return;
@@ -459,7 +505,8 @@ void Ims::registrationChanged(RegistrationState state, const std::string &why)
 {
     if (phase_ == Phase::Running)
         why_ = why;
-    if (state == RegistrationState::Registered && !calls_->attached() && endpoint_ && registration_) {
+    if (state == RegistrationState::Registered && !overWlan() && !calls_->attached() && endpoint_ &&
+        registration_) {
         VoiceEngineConfig c;
         c.portBase = profile_->audioPort;
         c.rtpTimeout = profile_->rtpTimeout;
@@ -485,7 +532,7 @@ void Ims::tellModem(bool registered)
     ipc_ims_reg_state_data d{};
     d.status = registered ? IPC_IMS_REG_STATUS_REGISTERED : IPC_IMS_REG_STATUS_NOT_REGISTERED;
     d.features = registered ? IPC_IMS_FEATURE_VOICE : 0;
-    d.rat = IPC_IMS_RAT_LTE;
+    d.rat = overWlan() ? IPC_IMS_RAT_IWLAN : IPC_IMS_RAT_LTE;
     modem_.request(IPC_IMS_REG_STATE, IPC_TYPE_SET, d, [this](const Result &r) {
         if (!r.ok)
             log("the modem did not take the registration state");
@@ -532,10 +579,10 @@ void Ims::finishStop()
     registration_.reset();
     endpoint_.reset();
     imsNetwork_.reset();
-    if (options_.ownPdn && pdn_)
+    if (options_.ownPdn && pdn_ && !overWlan())
         data_.disconnect(pdn_->cid);
-    pdn_.reset();
     tellModem(false);
+    pdn_.reset();
     phase_ = Phase::Off;
     std::string why;
     if (!wanted(why))
@@ -570,6 +617,8 @@ void Ims::dataChanged(const DataCall &call)
 
 std::string Ims::accessNetworkInfo() const
 {
+    if (overWlan())
+        return wlanAccessNetworkInfo(wlan_ ? wlan_->country : std::string());
     const shannond::Registration &d = network_.data();
     if (d.tech != AccessTech::Lte || network_.operatorCode().empty())
         return {};

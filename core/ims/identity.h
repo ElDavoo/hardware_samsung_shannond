@@ -37,4 +37,9 @@ std::string instanceId(const std::string &imei);
 // P-Access-Network-Info for an LTE cell (24.229 7.2A.4)
 std::string accessNetworkInfo(const std::string &plmn, uint16_t tac, uint32_t eci, bool tdd = false);
 
+// The same for a connection over Wi-Fi through the operator's gateway (ePDG).
+// The access point's address stays private, as the stock stack sends it;
+// country: ISO 3166-1, two letters, or empty
+std::string wlanAccessNetworkInfo(const std::string &country);
+
 }  // namespace shannond::ims

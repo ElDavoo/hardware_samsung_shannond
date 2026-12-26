@@ -339,7 +339,7 @@ private:
             reply(fd, "status | radio on|off | data connect CID APN [ims] | data disconnect CID | "
                       "data list | sms send TPDU-HEX | call dial NUMBER | call answer | "
                       "call hangup | call list | dtmf TONE | sim apps | sim auth RAND AUTN | "
-                      "sim apdu HEX | ims on|off|status | ims dial NUMBER | ims calls | "
+                      "sim apdu HEX | ims on|off|status | ims wlan IFACE PCSCF[,PCSCF]|off | ims dial NUMBER | ims calls | "
                       "ims answer|hangup|hold|resume ID | ims dtmf ID DIGIT | quit");
         } else if (cmd == "status") {
             reply(fd, "sim " + std::string(simStateName(sim_.state())) + ", data " +
@@ -462,6 +462,18 @@ private:
         } else if (cmd == "ims" && (arg1 == "on" || arg1 == "off")) {
             ims_.setEnabled(arg1 == "on");
             reply(fd, "ok ims " + ims_.status());
+        } else if (cmd == "ims" && arg1 == "wlan" && arg2 == "off") {
+            ims_.setWlan(std::nullopt);
+            done(true);
+        } else if (cmd == "ims" && arg1 == "wlan" && !arg2.empty() && !arg3.empty()) {
+            // Through a tunnel that is up already: interface, P-CSCFs
+            ims::Ims::Wlan wlan;
+            wlan.iface = arg2;
+            std::istringstream list(arg3);
+            for (std::string a; std::getline(list, a, ',');)
+                wlan.pcscfs.push_back(a);
+            ims_.setWlan(wlan);
+            done(true);
         } else if (cmd == "ims" && (arg1 == "status" || arg1.empty())) {
             reply(fd, "ims " + ims_.status());
         } else if (cmd == "ims" && arg1 == "dial" && !arg2.empty()) {

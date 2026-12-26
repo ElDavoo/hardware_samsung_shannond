@@ -40,6 +40,16 @@ ImsProfile telefonicaCz()
     return p;
 }
 
+ImsProfile windTreIt()
+{
+    // No operator settings known: IR.92's values, found to register
+    ImsProfile p = defaultProfile();
+    p.name = "WindTre IT";
+    p.plmns = {"22288"};
+    p.access = {{"lte", {"mmtel"}}};
+    return p;
+}
+
 }  // namespace
 
 bool ImsProfile::offers(const std::string &accessType, const std::string &service) const
@@ -78,7 +88,7 @@ ImsProfile defaultProfile()
 namespace {
 const std::vector<ImsProfile> &profiles()
 {
-    static const std::vector<ImsProfile> all{telefonicaCz()};
+    static const std::vector<ImsProfile> all{telefonicaCz(), windTreIt()};
     return all;
 }
 }  // namespace

@@ -63,5 +63,33 @@ networks and their technology, not cells: a scan result has no cell identity
 and no signal. The modem reports 3 for a choice by hand and 6 once it moved
 from 3G to LTE in the chosen network; both are "manual".
 
-Not done: Wi-Fi calling (data calls carry the access type so it can be added),
-text telephones (TTY), PIN2 and fixed dialling, unlocking a network lock.
+## IMS: calls over LTE and Wi-Fi
+
+| Network | Over LTE | Over Wi-Fi |
+| --- | --- | --- |
+| O2 CZ (230-02) | the profile this code was written for (A3 2017) | not tried |
+| WindTre / Very Mobile IT (222-88) | registers (SM-T585) | registers (SM-T585) |
+
+IMS stays off until a front end switches it on (`IShannonIms.setEnabled`, or
+`ims on` on the command line).
+
+WindTre's P-CSCF answers 494 to any request over the security associations
+that lacks `Security-Verify` and `Require`/`Proxy-Require: sec-agree`
+(RFC 3329), so every request carries them.
+
+Wi-Fi calling needs a tunnel to the operator's gateway,
+`epdg.epc.mncMNC.mccMCC.pub.3gppnetwork.org`. Android's own IKEv2 library can
+build it with the SIM; `tools/epdg` is a test program that does so.
+`ims wlan IFACE PCSCF,PCSCF` then registers through its interface. WindTre's
+gateway wants IKEv2 with EAP-AKA only (it proves itself through the SIM, not
+with a certificate: `IKE_OPTION_EAP_ONLY_AUTH`) and calls itself by another name than the access
+point (`IKE_OPTION_ACCEPT_ANY_REMOTE_ID`). It gives an IPv4 address and two
+P-CSCFs. Only the registration is done over Wi-Fi, no calls: the modem's
+voice engine takes its sound packets from LTE only.
+
+Open on the SM-T585: the modem never answers `IPC_IMS_ENGINE` (0x1609, mode 0
+or 0xd2, before or after the registration; mode 1 gets 0x8001). Without the
+voice engine a call over LTE has no sound, so leave IMS off there: once
+registered, incoming calls arrive over LTE.
+
+Not done: text telephones (TTY), PIN2 and fixed dialling, unlocking a network lock.

@@ -69,6 +69,18 @@ public:
     Ims(const Ims &) = delete;
     Ims &operator=(const Ims &) = delete;
 
+    // Wi-Fi calling: a tunnel to the operator's gateway (ePDG, 33.402 8.2)
+    // that somebody else keeps up, e.g. Android's IKEv2 library. While there
+    // is one, IMS registers through it instead of over LTE; nullopt when the
+    // tunnel is gone. Calls are not offered: their sound would have to go
+    // around the modem's voice engine.
+    struct Wlan {
+        std::string iface;
+        std::vector<std::string> pcscfs;  // IPv4 or IPv6
+        std::string country;              // two letters, or empty
+    };
+    void setWlan(std::optional<Wlan> wlan);
+
     // The user's VoLTE switch
     void setEnabled(bool enabled);
     bool enabled() const { return enabled_; }
@@ -104,6 +116,7 @@ private:
     bool wanted(std::string &why) const;
     void connectPdn(const ImsProfile &profile);
     void pdnUp(const DataCall &call);
+    bool overWlan() const { return pdn_ && pdn_->access == AccessTech::Iwlan; }
     void waitForAddress(std::chrono::steady_clock::time_point deadline);
     void readIdentity();
     void startRegistration(const ImsIdentity &identity);
@@ -128,6 +141,7 @@ private:
     std::string why_ = "off";
     std::optional<ImsProfile> profile_;
     std::optional<DataCall> pdn_;
+    std::optional<Wlan> wlan_;
     std::unique_ptr<ImsNetwork> imsNetwork_;
     std::unique_ptr<SipEndpoint> endpoint_;
     std::unique_ptr<ImsRegistration> registration_;
