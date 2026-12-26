@@ -3,6 +3,7 @@
 
 #include <aidl/android/hardware/radio/network/IndicationFilter.h>
 
+#include <algorithm>
 #include <limits>
 
 #include <aidl/android/hardware/radio/RadioAccessFamily.h>
@@ -163,6 +164,84 @@ network::CellIdentity cellIdentity(const Registration &reg, const std::string &p
     return identity;
 }
 
+network::SignalStrength noSignal()
+{
+    network::SignalStrength s;
+    s.gsm.signalStrength = s.gsm.bitErrorRate = s.gsm.timingAdvance = kUnavailable;
+    s.cdma.dbm = s.cdma.ecio = kUnavailable;
+    s.evdo.dbm = s.evdo.ecio = s.evdo.signalNoiseRatio = kUnavailable;
+    s.lte.signalStrength = s.lte.rsrp = s.lte.rsrq = s.lte.rssnr = kUnavailable;
+    s.lte.cqi = s.lte.timingAdvance = s.lte.cqiTableIndex = kUnavailable;
+    s.tdscdma.signalStrength = s.tdscdma.bitErrorRate = s.tdscdma.rscp = kUnavailable;
+    s.wcdma.signalStrength = s.wcdma.bitErrorRate = s.wcdma.rscp = s.wcdma.ecno = kUnavailable;
+    s.nr.ssRsrp = s.nr.ssRsrq = s.nr.ssSinr = kUnavailable;
+    s.nr.csiRsrp = s.nr.csiRsrq = s.nr.csiSinr = kUnavailable;
+    s.nr.csiCqiTableIndex = kUnavailable;
+    return s;
+}
+
+// The code of a network, and for the current one the name it sent
+network::OperatorInfo foundOperator(const FoundNetwork &found, const Network &current)
+{
+    network::OperatorInfo info = operatorInfo(found.plmn);
+    if (found.plmn == current.operatorCode() && !current.operatorLongName().empty()) {
+        info.alphaLong = current.operatorLongName();
+        info.alphaShort = current.operatorShortName().empty() ? info.alphaLong : current.operatorShortName();
+    }
+    switch (found.status) {
+    case FoundNetwork::Status::Available: info.status = network::OperatorInfo::STATUS_AVAILABLE; break;
+    case FoundNetwork::Status::Current: info.status = network::OperatorInfo::STATUS_CURRENT; break;
+    case FoundNetwork::Status::Forbidden: info.status = network::OperatorInfo::STATUS_FORBIDDEN; break;
+    default: info.status = network::OperatorInfo::STATUS_UNKNOWN; break;
+    }
+    return info;
+}
+
+// A scan reports cells; the modem names networks only, so the rest is unknown
+network::CellInfo foundCell(const FoundNetwork &found, const Network &current)
+{
+    Registration reg;
+    reg.state = RegState::Home;
+    reg.tech = found.tech == AccessTech::Unknown ? AccessTech::Gsm : found.tech;
+    reg.area = 0xffff;
+    network::CellIdentity identity = cellIdentity(reg, found.plmn);
+    network::CellInfo info;
+    info.registered = found.status == FoundNetwork::Status::Current;
+    info.connectionStatus = info.registered ? network::CellConnectionStatus::PRIMARY_SERVING
+                                            : network::CellConnectionStatus::NONE;
+    const auto names = foundOperator(found, current);
+    switch (identity.getTag()) {
+    case network::CellIdentity::lte: {
+        network::CellInfoLte lte;
+        lte.cellIdentityLte = identity.get<network::CellIdentity::lte>();
+        lte.cellIdentityLte.ci = lte.cellIdentityLte.tac = kUnavailable;
+        lte.cellIdentityLte.operatorNames = names;
+        lte.signalStrengthLte = noSignal().lte;
+        info.ratSpecificInfo.set<network::CellInfoRatSpecificInfo::lte>(std::move(lte));
+        break;
+    }
+    case network::CellIdentity::wcdma: {
+        network::CellInfoWcdma wcdma;
+        wcdma.cellIdentityWcdma = identity.get<network::CellIdentity::wcdma>();
+        wcdma.cellIdentityWcdma.cid = wcdma.cellIdentityWcdma.lac = kUnavailable;
+        wcdma.cellIdentityWcdma.operatorNames = names;
+        wcdma.signalStrengthWcdma = noSignal().wcdma;
+        info.ratSpecificInfo.set<network::CellInfoRatSpecificInfo::wcdma>(std::move(wcdma));
+        break;
+    }
+    default: {
+        network::CellInfoGsm gsm;
+        gsm.cellIdentityGsm = identity.get<network::CellIdentity::gsm>();
+        gsm.cellIdentityGsm.cid = gsm.cellIdentityGsm.lac = kUnavailable;
+        gsm.cellIdentityGsm.operatorNames = names;
+        gsm.signalStrengthGsm = noSignal().gsm;
+        info.ratSpecificInfo.set<network::CellInfoRatSpecificInfo::gsm>(std::move(gsm));
+        break;
+    }
+    }
+    return info;
+}
+
 network::RegStateResult regStateResult(const Registration &reg, const std::string &plmn)
 {
     network::RegStateResult result;
@@ -188,17 +267,7 @@ network::RegStateResult regStateResult(const Registration &reg, const std::strin
 
 network::SignalStrength signalStrength(const Network &net)
 {
-    network::SignalStrength s;
-    s.gsm.signalStrength = s.gsm.bitErrorRate = s.gsm.timingAdvance = kUnavailable;
-    s.cdma.dbm = s.cdma.ecio = kUnavailable;
-    s.evdo.dbm = s.evdo.ecio = s.evdo.signalNoiseRatio = kUnavailable;
-    s.lte.signalStrength = s.lte.rsrp = s.lte.rsrq = s.lte.rssnr = kUnavailable;
-    s.lte.cqi = s.lte.timingAdvance = s.lte.cqiTableIndex = kUnavailable;
-    s.tdscdma.signalStrength = s.tdscdma.bitErrorRate = s.tdscdma.rscp = kUnavailable;
-    s.wcdma.signalStrength = s.wcdma.bitErrorRate = s.wcdma.rscp = s.wcdma.ecno = kUnavailable;
-    s.nr.ssRsrp = s.nr.ssRsrq = s.nr.ssSinr = kUnavailable;
-    s.nr.csiRsrp = s.nr.csiRsrq = s.nr.csiSinr = kUnavailable;
-    s.nr.csiCqiTableIndex = kUnavailable;
+    network::SignalStrength s = noSignal();
 
     // IPC_DISP_RSSI_INFO is the RSSI as -dBm; as ASU: dBm = 2 * ASU - 113
     const int rssi = net.signal();
@@ -419,16 +488,138 @@ RadioNetwork::RadioNetwork(std::shared_ptr<Stack> stack) : stack_(std::move(stac
 
 ::ndk::ScopedAStatus RadioNetwork::getNetworkSelectionMode(int32_t serial)
 {
-    // Automatic only: manual selection needs the network scan
-    if (auto r = response())
-        r->getNetworkSelectionModeResponse(ok(serial), false);
+    stack_->post([this, serial](Core *core) {
+        if (!core) {
+            if (auto r = response())
+                r->getNetworkSelectionModeResponse(notAvailable(serial), false);
+            return;
+        }
+        core->network.selectionMode([this, serial](bool success, bool manual) {
+            if (auto r = response())
+                r->getNetworkSelectionModeResponse(success ? ok(serial) : modemError(serial), manual);
+        });
+    });
     return ::ndk::ScopedAStatus::ok();
 }
 
 ::ndk::ScopedAStatus RadioNetwork::setNetworkSelectionModeAutomatic(int32_t serial)
 {
-    if (auto r = response())
-        r->setNetworkSelectionModeAutomaticResponse(ok(serial));
+    stack_->post([this, serial](Core *core) {
+        if (!core) {
+            if (auto r = response())
+                r->setNetworkSelectionModeAutomaticResponse(notAvailable(serial));
+            return;
+        }
+        core->network.selectAutomatic([this, serial](bool success) {
+            if (auto r = response())
+                r->setNetworkSelectionModeAutomaticResponse(success ? ok(serial) : modemError(serial));
+        });
+    });
+    return ::ndk::ScopedAStatus::ok();
+}
+
+::ndk::ScopedAStatus RadioNetwork::setNetworkSelectionModeManual(int32_t serial,
+                                                                 const std::string &operatorNumeric,
+                                                                 AccessNetwork ran)
+{
+    AccessTech tech = AccessTech::Unknown;
+    switch (ran) {
+    case AccessNetwork::GERAN: tech = AccessTech::Gsm; break;
+    case AccessNetwork::UTRAN: tech = AccessTech::Umts; break;
+    case AccessNetwork::EUTRAN: tech = AccessTech::Lte; break;
+    default: break;
+    }
+    stack_->post([this, serial, operatorNumeric, tech](Core *core) {
+        if (!core) {
+            if (auto r = response())
+                r->setNetworkSelectionModeManualResponse(notAvailable(serial));
+            return;
+        }
+        core->network.selectManual(operatorNumeric, tech, [this, serial](bool success) {
+            if (auto r = response())
+                r->setNetworkSelectionModeManualResponse(
+                        success ? ok(serial) : responseInfo(serial, RadioError::ILLEGAL_SIM_OR_ME));
+        });
+    });
+    return ::ndk::ScopedAStatus::ok();
+}
+
+::ndk::ScopedAStatus RadioNetwork::getAvailableNetworks(int32_t serial)
+{
+    stack_->post([this, serial](Core *core) {
+        if (!core) {
+            if (auto r = response())
+                r->getAvailableNetworksResponse(notAvailable(serial), {});
+            return;
+        }
+        core->network.search([this, serial, core](bool success, const std::vector<FoundNetwork> &found) {
+            std::vector<network::OperatorInfo> list;
+            for (const auto &n : found)
+                list.push_back(foundOperator(n, core->network));
+            if (auto r = response())
+                r->getAvailableNetworksResponse(success ? ok(serial) : modemError(serial), list);
+        });
+    });
+    return ::ndk::ScopedAStatus::ok();
+}
+
+// The modem searches everything at once: one result, whatever bands and
+// periods the request names
+::ndk::ScopedAStatus RadioNetwork::startNetworkScan(int32_t serial, const network::NetworkScanRequest &request)
+{
+    if (request.type != network::NetworkScanRequest::SCAN_TYPE_ONE_SHOT &&
+        request.type != network::NetworkScanRequest::SCAN_TYPE_PERIODIC) {
+        if (auto r = response())
+            r->startNetworkScanResponse(responseInfo(serial, RadioError::INVALID_ARGUMENTS));
+        return ::ndk::ScopedAStatus::ok();
+    }
+    stack_->post([this, serial, wanted = request.mccMncs](Core *core) {
+        if (auto r = response())
+            r->startNetworkScanResponse(core ? ok(serial) : notAvailable(serial));
+        if (!core)
+            return;
+        const unsigned int scan = scan_ = ++scans_;
+        core->network.search([this, core, scan, wanted](bool success, const std::vector<FoundNetwork> &found) {
+            if (scan != scan_)
+                return;  // stopped
+            scan_ = 0;
+            network::NetworkScanResult result;
+            result.status = network::NetworkScanResult::SCAN_STATUS_COMPLETE;
+            result.error = success ? RadioError::NONE : RadioError::MODEM_ERR;
+            for (const auto &n : found) {
+                if (!wanted.empty() && std::find(wanted.begin(), wanted.end(), n.plmn) == wanted.end())
+                    continue;
+                result.networkInfos.push_back(foundCell(n, core->network));
+            }
+            if (auto i = indication())
+                i->networkScanResult(kUnsolicited, result);
+        });
+    });
+    return ::ndk::ScopedAStatus::ok();
+}
+
+::ndk::ScopedAStatus RadioNetwork::stopNetworkScan(int32_t serial)
+{
+    stack_->post([this, serial](Core *core) {
+        scan_ = 0;  // the modem finishes its search, nobody hears of it
+        if (auto r = response())
+            r->stopNetworkScanResponse(core ? ok(serial) : notAvailable(serial));
+    });
+    return ::ndk::ScopedAStatus::ok();
+}
+
+// What the cell bars is not known from the modem. Without an entry Android
+// takes a service as not barred, and the modem itself respects the bars
+::ndk::ScopedAStatus RadioNetwork::getBarringInfo(int32_t serial)
+{
+    stack_->post([this, serial](Core *core) {
+        if (auto r = response())
+            r->getBarringInfoResponse(
+                    core ? ok(serial) : notAvailable(serial),
+                    core ? cellIdentity(core->network.data(), core->network.operatorCode())
+                         : network::CellIdentity{},
+                    {});
+    });
     return ::ndk::ScopedAStatus::ok();
 }
 

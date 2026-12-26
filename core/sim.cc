@@ -118,6 +118,7 @@ void Sim::setState(SimState state)
 
     if (state == SimState::Ready) {
         modem_.request(IPC_MISC_ME_IMSI, IPC_TYPE_GET);
+        pinLock([](std::optional<bool>) {});
         refreshApps([this](bool) {
             // The modem announces the card's number only at its start:
             // after a take-over, read it from the card (EF ICCID, 2FE2
@@ -376,8 +377,10 @@ void Sim::setPinLock(bool on, const std::string &pin, PinResult done)
     }
     modem_.request(IPC_SEC_PHONE_LOCK, IPC_TYPE_SET, request,
                    [this, done = withAttempts(done)](const Result &r) {
-                       if (r.ok)
+                       if (r.ok) {
                            refreshApps({});
+                           pinLock([](std::optional<bool>) {});
+                       }
                        done(r.ok, -1);
                    });
 }
@@ -385,13 +388,16 @@ void Sim::setPinLock(bool on, const std::string &pin, PinResult done)
 void Sim::pinLock(std::function<void(std::optional<bool>)> done)
 {
     ipc_sec_phone_lock_request_get_data request{IPC_SEC_FACILITY_TYPE_SC};
-    modem_.request(IPC_SEC_PHONE_LOCK, IPC_TYPE_GET, request, [done](const Result &r) {
+    modem_.request(IPC_SEC_PHONE_LOCK, IPC_TYPE_GET, request, [this, done](const Result &r) {
         auto lock = r.ok && r.response ? r.response->as<ipc_sec_phone_lock_response_data>()
                                        : std::nullopt;
-        if (lock)
-            done(lock->active != 0);
-        else
-            done(std::nullopt);
+        const auto on = lock ? std::optional<bool>(lock->active != 0) : std::nullopt;
+        const bool news = on && on != pinLock_;
+        if (on)
+            pinLock_ = on;
+        done(on);
+        if (news)
+            notify();
     });
 }
 

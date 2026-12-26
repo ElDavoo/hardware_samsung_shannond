@@ -107,6 +107,8 @@ public:
     // Whether the card asks for its PIN at the start
     void setPinLock(bool on, const std::string &pin, PinResult done);
     void pinLock(std::function<void(std::optional<bool> on)> done);
+    // The same as it was last heard; asked for when the card is ready
+    std::optional<bool> pinLockKnown() const { return pinLock_; }
 
 private:
     void pinStatus(const Message &message);
@@ -125,6 +127,7 @@ private:
     uint8_t lockStatus_ = 0;
     uint8_t facilityLock_ = 0;
     std::vector<std::function<void()>> changed_;
+    std::optional<bool> pinLock_;
 };
 
 }  // namespace shannond

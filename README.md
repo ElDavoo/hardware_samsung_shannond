@@ -56,5 +56,12 @@ are left; PUK, changing the PIN and switching the question on and off work the
 same way. Calls over LTE (IMS, `core/ims`), supplementary services, USSD, the
 SIM toolkit and cell broadcast are in the code as well.
 
+Networks can be searched and chosen by hand (Settings, or
+`getAvailableNetworks` and `startNetworkScan`). The modem looks through all
+its bands at once, which takes one to two minutes without data, and names
+networks and their technology, not cells: a scan result has no cell identity
+and no signal. The modem reports 3 for a choice by hand and 6 once it moved
+from 3G to LTE in the chosen network; both are "manual".
+
 Not done: Wi-Fi calling (data calls carry the access type so it can be added),
 text telephones (TTY), PIN2 and fixed dialling, unlocking a network lock.

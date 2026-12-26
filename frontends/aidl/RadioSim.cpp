@@ -47,10 +47,10 @@ sim::IccIoResult apduResult(const Bytes &response)
 
 // The modem gives one PIN status per application (0 fine, 1 PIN1 wanted,
 // 2 PUK1, 3 PIN2, 4 PUK2, 5 blocked for good), read as the stock RIL does
-sim::PinState pin1State(uint8_t raw, bool ready)
+sim::PinState pin1State(uint8_t raw, bool ready, std::optional<bool> lock)
 {
     if (ready)
-        return sim::PinState::ENABLED_VERIFIED;
+        return lock == false ? sim::PinState::DISABLED : sim::PinState::ENABLED_VERIFIED;
     switch (raw) {
     case 0: return sim::PinState::ENABLED_VERIFIED;
     case 1: return sim::PinState::ENABLED_NOT_VERIFIED;
@@ -192,7 +192,8 @@ RadioSim::RadioSim(std::shared_ptr<Stack> stack) : stack_(std::move(stack))
                            : state == SimState::PinRequired ? sim::PinState::ENABLED_NOT_VERIFIED
                            : state == SimState::PukRequired
                                    ? sim::PinState::ENABLED_BLOCKED
-                                   : pin1State(apps[i].pin1State, state == SimState::Ready);
+                                   : pin1State(apps[i].pin1State, state == SimState::Ready,
+                                               core->sim.pinLockKnown());
                 app.pin2 = pin2State(apps[i].pin2State);
                 status.applications.push_back(app);
 

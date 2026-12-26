@@ -29,6 +29,11 @@ inline RadioResponseInfo notSupported(int32_t serial)
 {
     return responseInfo(serial, RadioError::REQUEST_NOT_SUPPORTED);
 }
+inline RadioResponseInfo modemError(int32_t serial)
+{
+    return responseInfo(serial, RadioError::MODEM_ERR);
+}
+
 inline RadioResponseInfo notAvailable(int32_t serial)
 {
     return responseInfo(serial, RadioError::RADIO_NOT_AVAILABLE);

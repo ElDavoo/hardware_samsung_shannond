@@ -23,6 +23,9 @@ namespace shannond {
 
 class FakeModem {
 public:
+    // The answer to a network search, and the selection as the modem has it
+    Bytes networks;
+    Bytes selection{0x02};
     explicit FakeModem(EventLoop &loop);
     ~FakeModem();
 

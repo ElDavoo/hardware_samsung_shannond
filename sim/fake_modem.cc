@@ -473,6 +473,17 @@ void FakeModem::handle(const Message &r)
         send(IPC_NET_IDENTITY, IPC_TYPE_NOTI, identity);
         return;
     }
+    case IPC_NET_PLMN_LIST:
+        respond(r, networks);
+        return;
+    case IPC_NET_PLMN_SEL:
+        if (r.type == IPC_TYPE_GET) {
+            respond(r, Bytes{selection[0]});
+            return;
+        }
+        selection = r.data;
+        ack(r, r.data.size() == sizeof(ipc_net_plmn_sel_request_data));
+        return;
     case IPC_NET_MODE_SEL: {
         auto mode = r.as<ipc_net_mode_sel_data>();
         bool ok = mode != std::nullopt;

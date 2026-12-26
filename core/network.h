@@ -49,6 +49,13 @@ struct LteSignal {
     std::optional<int> cqi;
 };
 
+// A network that a search found
+struct FoundNetwork {
+    enum class Status { Unknown, Available, Current, Forbidden } status = Status::Unknown;
+    std::string plmn;  // MCC MNC
+    AccessTech tech = AccessTech::Unknown;
+};
+
 class Network {
 public:
     explicit Network(Modem &modem);
@@ -84,6 +91,14 @@ public:
     void probeModes(std::function<void(uint8_t modes)> done = {});
     void setModes(uint8_t modes, std::function<void(bool ok)> done = {});
     void refresh();
+    // Searches all networks around; takes up to minutes, and data can pause.
+    // Callers during a search get the result of the one that is running
+    using SearchDone = std::function<void(bool ok, const std::vector<FoundNetwork> &)>;
+    void search(SearchDone done);
+    // Registers with this network only, until selectAutomatic()
+    void selectManual(const std::string &plmn, AccessTech tech, std::function<void(bool ok)> done);
+    void selectAutomatic(std::function<void(bool ok)> done);
+    void selectionMode(std::function<void(bool ok, bool manual)> done);
     // Whether anyone looks at the screen: the modem sends less while not
     void setScreenOn(bool on);
 
@@ -108,6 +123,7 @@ private:
     LteSignal lte_;
     uint8_t modes_ = 0;
     std::optional<bool> screenOn_;
+    std::vector<SearchDone> searches_;
     std::vector<std::function<void()>> changed_;
     std::vector<std::function<void()>> readyCallbacks_;
 };

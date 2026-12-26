@@ -121,6 +121,8 @@ class RadioNetwork : public NotSupportedNetwork {
     explicit RadioNetwork(std::shared_ptr<Stack> stack);
 
     ::ndk::ScopedAStatus getAllowedNetworkTypesBitmap(int32_t serial) override;
+    ::ndk::ScopedAStatus getAvailableNetworks(int32_t serial) override;
+    ::ndk::ScopedAStatus getBarringInfo(int32_t serial) override;
     ::ndk::ScopedAStatus getCellInfoList(int32_t serial) override;
     ::ndk::ScopedAStatus getDataRegistrationState(int32_t serial) override;
     ::ndk::ScopedAStatus getNetworkSelectionMode(int32_t serial) override;
@@ -141,6 +143,12 @@ class RadioNetwork : public NotSupportedNetwork {
             const std::vector<int32_t> &thresholdsUplinkKbps,
             ::aidl::android::hardware::radio::AccessNetwork accessNetwork) override;
     ::ndk::ScopedAStatus setNetworkSelectionModeAutomatic(int32_t serial) override;
+    ::ndk::ScopedAStatus setNetworkSelectionModeManual(
+            int32_t serial, const std::string &operatorNumeric,
+            ::aidl::android::hardware::radio::AccessNetwork ran) override;
+    ::ndk::ScopedAStatus startNetworkScan(int32_t serial,
+                                          const network::NetworkScanRequest &request) override;
+    ::ndk::ScopedAStatus stopNetworkScan(int32_t serial) override;
     ::ndk::ScopedAStatus setSignalStrengthReportingCriteria(
             int32_t serial,
             const std::vector<network::SignalThresholdInfo> &signalThresholdInfos) override;
@@ -156,6 +164,8 @@ class RadioNetwork : public NotSupportedNetwork {
     // core thread only)
     std::string lastState_;
     std::string lastSignal_;
+    unsigned int scan_ = 0;  // number of the scan that wants results, 0 for none
+    unsigned int scans_ = 0;
 };
 
 class RadioData : public NotSupportedData {

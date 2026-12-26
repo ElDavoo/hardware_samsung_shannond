@@ -824,6 +824,83 @@ TEST(sim_services_for_ims)
     CHECK(*apdu == (Bytes{0x01, 0x90, 0x00}));
 }
 
+TEST(network_search_and_selection)
+{
+    Stack s;
+    CHECK(s.booted());
+
+    auto entry = [](uint8_t status, const char *plmn, uint8_t act) {
+        Bytes b{status};
+        b.insert(b.end(), plmn, plmn + 6);
+        b.push_back(act);
+        b.push_back(0);
+        b.push_back(0);
+        return b;
+    };
+    auto add = [&](const Bytes &b) { s.fake.networks.insert(s.fake.networks.end(), b.begin(), b.end()); };
+    s.fake.networks = {3};
+    add(entry(IPC_NET_PLMN_STATUS_CURRENT, "00101#", 0x21));
+    add(entry(IPC_NET_PLMN_STATUS_FORBIDDEN, "001012", 0x04));
+    add(entry(IPC_NET_PLMN_STATUS_AVAILABLE, "######", 0x01));
+
+    int answers = 0;
+    std::vector<FoundNetwork> found;
+    auto done = [&](bool ok, const std::vector<FoundNetwork> &list) {
+        CHECK(ok);
+        answers++;
+        found = list;
+    };
+    s.network.search(done);
+    s.network.search(done);  // joins the first one
+    CHECK(s.loop.runUntil([&] { return answers == 2; }));
+    CHECK(found.size() == 2);
+    CHECK(found[0].plmn == "00101" && found[0].tech == AccessTech::Lte);
+    CHECK(found[0].status == FoundNetwork::Status::Current);
+    CHECK(found[1].plmn == "001012" && found[1].tech == AccessTech::Umts);
+    CHECK(found[1].status == FoundNetwork::Status::Forbidden);
+
+    // More promised than there is
+    s.fake.networks = {200};
+    add(entry(IPC_NET_PLMN_STATUS_AVAILABLE, "00101#", 0x21));
+    s.fake.networks.push_back(2);
+    s.network.search(done);
+    CHECK(s.loop.runUntil([&] { return answers == 3; }));
+    CHECK(found.size() <= 1);
+
+    std::optional<bool> ok;
+    s.network.selectManual("00101", AccessTech::Lte, [&](bool r) { ok = r; });
+    CHECK(s.loop.runUntil([&] { return ok.has_value(); }));
+    CHECK(*ok && s.fake.selection == (Bytes{3, '0', '0', '1', '0', '1', '#', 0x21}));
+
+    std::optional<bool> manual;
+    s.network.selectionMode([&](bool r, bool m) { CHECK(r); manual = m; });
+    CHECK(s.loop.runUntil([&] { return manual.has_value(); }));
+    CHECK(*manual);
+
+    s.fake.selection = {6};  // by hand as well, after a change to LTE
+    manual.reset();
+    s.network.selectionMode([&](bool r, bool m) { CHECK(r); manual = m; });
+    CHECK(s.loop.runUntil([&] { return manual.has_value(); }));
+    CHECK(*manual);
+
+    ok.reset();
+    s.network.selectAutomatic([&](bool r) { ok = r; });
+    CHECK(s.loop.runUntil([&] { return ok.has_value(); }));
+    CHECK(*ok && s.fake.selection == (Bytes{2, 0, 0, 0, 0, 0, 0, 0xff}));
+
+    ok.reset();
+    s.network.selectManual("0x1", AccessTech::Lte, [&](bool r) { ok = r; });
+    CHECK(ok == false);
+}
+
+TEST(pin_lock_state_is_known_when_ready)
+{
+    Stack s;
+    CHECK(s.booted());
+    CHECK(s.loop.runUntil([&] { return s.sim.pinLockKnown().has_value(); }));
+    CHECK(*s.sim.pinLockKnown() == s.fake.pinLock);
+}
+
 TEST(crash_closes_the_link)
 {
     Stack s;

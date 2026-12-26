@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "core/network.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 extern "C" {
 #include <samsung-ipc.h>
@@ -284,6 +286,97 @@ void Network::setRadioPower(bool on, std::function<void(bool)> done)
         modem_.request(IPC_PWR_PHONE_PWR_UP, IPC_TYPE_EXEC, {}, [send](const Result &) { send(); });
     else
         send();
+}
+
+void Network::search(SearchDone done)
+{
+    searches_.push_back(std::move(done));
+    if (searches_.size() > 1)
+        return;
+    modem_.request(IPC_NET_PLMN_LIST, IPC_TYPE_GET, Bytes{}, [this](const Result &r) {
+        std::vector<FoundNetwork> found;
+        const Bytes list = r.ok && r.response ? r.response->data : Bytes{};
+        const unsigned int count = list.empty() ? 0 : ipc_net_plmn_list_count_extract(list.data(), list.size());
+        for (unsigned int i = 0; i < count; i++) {
+            const auto *e = ipc_net_plmn_list_entry_extract(list.data(), list.size(), i);
+            if (!e)
+                break;
+            FoundNetwork n;
+            for (char c : e->plmn) {
+                if (c >= '0' && c <= '9')
+                    n.plmn += c;  // five digits are filled up with '#'
+            }
+            if (n.plmn.size() < 5)
+                continue;
+            switch (e->status) {
+            case IPC_NET_PLMN_STATUS_AVAILABLE: n.status = FoundNetwork::Status::Available; break;
+            case IPC_NET_PLMN_STATUS_CURRENT: n.status = FoundNetwork::Status::Current; break;
+            case IPC_NET_PLMN_STATUS_FORBIDDEN: n.status = FoundNetwork::Status::Forbidden; break;
+            default: break;
+            }
+            n.tech = techFromRaw(e->type);
+            found.push_back(std::move(n));
+        }
+        modem_.log("network search: %s, %zu found", r.ok ? "done" : "failed", found.size());
+        for (auto &callback : std::exchange(searches_, {}))
+            callback(r.ok, found);
+    }, std::chrono::minutes(5));
+}
+
+void Network::selectManual(const std::string &plmn, AccessTech tech, std::function<void(bool)> done)
+{
+    uint8_t act = 0xff;  // any
+    switch (tech) {
+    case AccessTech::Gsm: act = 0x01; break;
+    case AccessTech::Gprs: act = 0x02; break;
+    case AccessTech::Edge: act = 0x03; break;
+    case AccessTech::Umts: act = 0x04; break;
+    case AccessTech::Lte: act = 0x21; break;
+    default: break;
+    }
+    const bool digits = std::all_of(plmn.begin(), plmn.end(), [](char c) { return c >= '0' && c <= '9'; });
+    if ((plmn.size() != 5 && plmn.size() != 6) || !digits) {
+        done(false);
+        return;
+    }
+    ipc_net_plmn_sel_request_data data{};
+    data.mode_sel = IPC_NET_PLMN_SEL_MANUAL;
+    std::memset(data.plmn, '#', sizeof(data.plmn));
+    std::memcpy(data.plmn, plmn.data(), plmn.size());
+    data.act = act;
+    modem_.request(IPC_NET_PLMN_SEL, IPC_TYPE_SET, data, [this, done](const Result &r) {
+        refresh();
+        done(r.ok);
+    }, std::chrono::minutes(2));
+}
+
+void Network::selectAutomatic(std::function<void(bool)> done)
+{
+    // Asking again would make the modem register anew
+    selectionMode([this, done](bool ok, bool manual) {
+        if (ok && !manual) {
+            done(true);
+            return;
+        }
+        ipc_net_plmn_sel_request_data data{};
+        data.mode_sel = IPC_NET_PLMN_SEL_AUTO;
+        data.act = 0xff;
+        modem_.request(IPC_NET_PLMN_SEL, IPC_TYPE_SET, data, [this, done](const Result &r) {
+            refresh();
+            done(r.ok);
+        }, std::chrono::minutes(2));
+    });
+}
+
+void Network::selectionMode(std::function<void(bool, bool)> done)
+{
+    modem_.request(IPC_NET_PLMN_SEL, IPC_TYPE_GET, Bytes{}, [done](const Result &r) {
+        const bool ok = r.ok && r.response && !r.response->data.empty();
+        // 6: chosen by hand as well, seen after the modem went from 3G to LTE
+        // in the chosen network
+        const uint8_t mode = ok ? r.response->data[0] : 0;
+        done(ok, mode == IPC_NET_PLMN_SEL_MANUAL || mode == 6);
+    });
 }
 
 void Network::setModes(uint8_t modes, std::function<void(bool)> done)
