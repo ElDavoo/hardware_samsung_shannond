@@ -65,15 +65,31 @@ from 3G to LTE in the chosen network; both are "manual".
 
 ## IMS: calls over LTE and Wi-Fi
 
+It is meant for every operator, so there is nothing to add for a new one:
+
+- The identities and the home domain come from the SIM (ISIM, or the IMSI by
+  TS 23.003), the P-CSCF from the network.
+- All values are GSMA IR.92's. Only an operator that needs others gets a
+  profile (`core/ims/profile.cc`; so far O2 CZ, from its own firmware).
+- The PDN is asked for with IPv4 and IPv6 together, then IPv6, then IPv4.
+- IPsec is offered with AES and without encryption. If the network does not
+  offer any IPsec (no `Security-Server`, or 420 for `sec-agree`), the
+  registration goes on without; a profile can forbid that.
+
+**Tried with real SIMs, registration only:**
+
 | Network | Over LTE | Over Wi-Fi |
 | --- | --- | --- |
-| O2 CZ (230-02) | the profile this code was written for (A3 2017) | not tried |
 | WindTre / Very Mobile IT (222-88) | registers (SM-T585) | registers (SM-T585) |
+
+O2 CZ (230-02) is the network this code was written for (A3 2017). For all
+others there are only the tests against a simulated P-CSCF with the variants
+above. Reports are welcome.
 
 IMS stays off until a front end switches it on (`IShannonIms.setEnabled`, or
 `ims on` on the command line).
 
-WindTre's P-CSCF answers 494 to any request over the security associations
+WindTre's P-CSCF, for example, answers 494 to any request over the security associations
 that lacks `Security-Verify` and `Require`/`Proxy-Require: sec-agree`
 (RFC 3329), so every request carries them.
 

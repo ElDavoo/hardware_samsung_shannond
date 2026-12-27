@@ -55,6 +55,18 @@ unsigned mncLengthFromAd(const Bytes &ad)
     return n == 2 || n == 3 ? n : 0;
 }
 
+unsigned mncLengthFor(const std::string &imsi)
+{
+    // ITU-T E.212 leaves it to each country. North America and most of the
+    // Caribbean; countries with both lengths are not here
+    static const char *const three[] = {"302", "310", "311", "312", "313", "314", "315", "316", "330", "334", "342",
+                                        "344", "352", "354", "356", "358", "360", "365", "366", "376"};
+    for (const char *mcc : three)
+        if (imsi.rfind(mcc, 0) == 0)
+            return 3;
+    return 2;
+}
+
 std::string instanceId(const std::string &imei)
 {
     if (imei.size() < 14 || !digits(imei.substr(0, 14)))

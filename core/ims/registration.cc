@@ -160,7 +160,7 @@ void ImsRegistration::begin()
         failed("no socket on the IMS PDN", false);
         return;
     }
-    if (params_.profile.ipsec && !reserveSpis()) {
+    if (ipsec() && !reserveSpis()) {
         failed("no SPIs", false);
         return;
     }
@@ -198,7 +198,7 @@ std::string ImsRegistration::contactUri() const
     const std::string &impi = params_.identity.impi;
     std::string user = impi.substr(0, impi.find('@'));
     const std::string &host = endpoint_.localAddress();
-    uint16_t port = params_.profile.ipsec ? portUs_ : endpoint_.port(Flow::Plain);
+    uint16_t port = ipsec() ? portUs_ : endpoint_.port(Flow::Plain);
     std::string h = host.find(':') != std::string::npos ? "[" + host + "]" : host;
     return "sip:" + user + "@" + h + ":" + std::to_string(port);
 }
@@ -245,8 +245,8 @@ void ImsRegistration::sendRegister(bool protectedFlow, unsigned expires)
     r.add("CSeq", std::to_string(++cseq_) + " REGISTER");
     r.add("Contact", contactHeader(expires));
     r.add("Expires", std::to_string(expires));
-    r.add("Supported", profile.ipsec ? "path, sec-agree" : "path");
-    if (profile.ipsec) {
+    r.add("Supported", ipsec() ? "path, sec-agree" : "path");
+    if (ipsec()) {
         r.add("Require", "sec-agree");
         r.add("Proxy-Require", "sec-agree");
     }
@@ -257,7 +257,7 @@ void ImsRegistration::sendRegister(bool protectedFlow, unsigned expires)
     // SAs in use came from, repeated unchanged
     const uint32_t offerUc = reservedUc_ ? reservedUc_ : (sas_ ? sas_->spiUc : 0);
     const uint32_t offerUs = reservedUc_ ? reservedUs_ : (sas_ ? sas_->spiUs : 0);
-    if (profile.ipsec && offerUc)
+    if (ipsec() && offerUc)
         r.add("Security-Client", [&] {
             std::vector<std::string> offers;
             for (const auto &m : clientOffers(profile.algorithms, offerUc, offerUs, portUc_, portUs_))
@@ -326,6 +326,16 @@ void ImsRegistration::registerAnswered(const SipMessage *response, bool protecte
             return;
         }
     }
+    if (status == 420 && ipsec() && !sas_ && params_.profile.withoutIpsec) {  // Bad Extension
+        for (const auto &tag : response->headers("Unsupported"))
+            if (tag.find("sec-agree") != std::string::npos) {
+                log("the network does not know sec-agree; going on without");
+                plain_ = true;
+                releaseReserved();
+                sendRegister(false, expires_);
+                return;
+            }
+    }
     std::optional<std::chrono::seconds> retryAfter;
     if (auto ra = response->header("Retry-After"))
         if (auto v = number(ra->substr(0, ra->find(';'))))
@@ -368,7 +378,12 @@ void ImsRegistration::challenged(const SipMessage &response, bool protectedFlow)
     }
     challenge_ = challenge;
     nc_ = 0;
-    if (params_.profile.ipsec) {
+    if (ipsec() && !sas_ && params_.profile.withoutIpsec && response.headers("Security-Server").empty()) {
+        log("the network offers no IPsec; going on without");
+        plain_ = true;
+        releaseReserved();
+    }
+    if (ipsec()) {
         securityServer_ = response.headers("Security-Server");
         chosen_ = chooseServer(securityServer_, params_.profile.algorithms);
         if (!chosen_) {
@@ -428,7 +443,7 @@ void ImsRegistration::akaAnswered(AkaAnswer answer, unsigned expires)
     auts_.reset();
     akaFailed_ = false;
     res_ = answer.res;
-    if (!params_.profile.ipsec) {
+    if (!ipsec()) {
         sendRegister(false, expires);
         return;
     }
@@ -554,9 +569,9 @@ void ImsRegistration::refresh()
     if (state_ != RegistrationState::Registered)
         return;
     log("refresh");
-    if (params_.profile.ipsec && !reserveSpis())
+    if (ipsec() && !reserveSpis())
         log("no SPIs for a new SA set; refreshing without an offer");
-    sendRegister(true, expires_);
+    sendRegister(ipsec(), expires_);
 }
 
 void ImsRegistration::failed(const std::string &why, bool nextPcscf, std::optional<std::chrono::seconds> retryAfter)
@@ -600,14 +615,14 @@ void ImsRegistration::stop(std::function<void()> done)
     retryTimer_.cancel();
     refreshTimer_.cancel();
     subTimer_.cancel();
-    if (state_ == RegistrationState::Registered && sas_) {
+    if (state_ == RegistrationState::Registered && (sas_ || !ipsec())) {
         stopped_ = std::move(done);
         releaseReserved();
         deregChallenged_ = false;
         setState(RegistrationState::Deregistering, "asked to");
         if (!pendingBranch_.empty())
             endpoint_.forget(pendingBranch_);
-        sendRegister(true, 0);
+        sendRegister(ipsec(), 0);
         return;
     }
     abort();

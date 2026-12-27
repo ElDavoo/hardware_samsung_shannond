@@ -133,6 +133,8 @@ private:
     std::string pendingBranch_;
 
     // Security
+    bool plain_ = false;  // this network has no IPsec towards the phone
+    bool ipsec() const { return params_.profile.ipsec && !plain_; }
     uint32_t reservedUc_ = 0, reservedUs_ = 0;  // offered in Security-Client
     std::optional<SaSet> sas_;                  // in use
     std::vector<std::string> securityServer_;   // echoed in Security-Verify

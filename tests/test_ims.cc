@@ -125,6 +125,12 @@ TEST(ims_identity)
     CHECK(accessNetworkInfo("23002", 0x1a2b, 0x12345) ==
           "3GPP-E-UTRAN-FDD;utran-cell-id-3gpp=230021a2b0012345");
     CHECK(profileFor("23002") && profileFor("23002")->ipsec && !profileFor("23001"));
+    // Every operator gets IR.92's values unless it has settings of its own
+    CHECK(profileForSim("230020123456789").name == "O2 CZ" && profileForSim("222880123456789").name == "IR.92 default");
+    CHECK(profileForSim("310260123456789").withoutIpsec && !profileForSim("230020123456789").withoutIpsec);
+    // Cards that do not say how long their network code is
+    CHECK(mncLengthFor("310260123456789") == 3 && mncLengthFor("302720123456789") == 3 && mncLengthFor("334020123456789") == 3);
+    CHECK(mncLengthFor("222880123456789") == 2 && mncLengthFor("440100123456789") == 2 && mncLengthFor("724050123456789") == 2);
     // The stock User-Agent: the O2 profile has no template of its own, so
     // the default one with the last three characters of the firmware
     CHECK(userAgentFor(*profileFor("23002"), DeviceInfo{}) == "SM-A320FL-TK2 Samsung IMS 6.0");
@@ -193,6 +199,57 @@ TEST(ims_register_and_deregister)
     CHECK(b.reg.state() == RegistrationState::Idle);
     CHECK(b.pcscf.deregistered == 1);
     CHECK(b.net.installed.empty() && b.net.removed.size() == 1);
+}
+
+TEST(ims_register_with_encryption)
+{
+    Bench b;
+    b.pcscf.ealg = "aes-cbc";
+    b.pcscf.alg = "hmac-sha-1-96";
+    b.reg.start(b.params());
+    CHECK(b.waitFor(RegistrationState::Registered));
+    CHECK(b.net.installed.size() == 1);
+    CHECK(b.net.installed[0].ealg == "aes-cbc" && b.net.installed[0].encryptionKey.size() == 16);
+    CHECK(b.net.installed[0].integrityKey.size() == 20);
+}
+
+// Networks without IPsec towards the phone: one does not answer the offer...
+TEST(ims_register_without_ipsec)
+{
+    Bench b;
+    b.pcscf.noIpsec = true;
+    b.reg.start(b.params());
+    CHECK(b.waitFor(RegistrationState::Registered));
+    CHECK(b.net.installed.empty() && b.pcscf.registered == 1);
+    // the port in the Contact is the one that is open
+    CHECK(b.pcscf.lastContact.find(":" + std::to_string(b.endpoint.port(Flow::Plain)) + ">") != std::string::npos);
+    const auto &last = b.pcscf.requests.back();
+    CHECK(!last.header("Security-Verify") && !last.header("Security-Client"));
+    bool done = false;
+    b.reg.stop([&] { done = true; });
+    CHECK(b.loop.runUntil([&] { return done; }, std::chrono::seconds(5)) && b.pcscf.deregistered == 1);
+}
+
+// ...another refuses the request because of it
+TEST(ims_register_sec_agree_unknown)
+{
+    Bench b;
+    b.pcscf.noIpsec = b.pcscf.refuseSecAgree = true;
+    b.reg.start(b.params());
+    CHECK(b.waitFor(RegistrationState::Registered));
+    CHECK(b.net.installed.empty() && b.pcscf.registered == 1);
+}
+
+// An operator whose settings say IPsec does not go without
+TEST(ims_register_insists_on_ipsec)
+{
+    Bench b;
+    b.pcscf.noIpsec = true;
+    auto p = b.params();
+    p.profile.withoutIpsec = false;
+    b.reg.start(p);
+    b.loop.runUntil([&] { return b.pcscf.challenges > 1; }, std::chrono::seconds(4));
+    CHECK(b.pcscf.registered == 0 && b.reg.state() != RegistrationState::Registered);
 }
 
 TEST(ims_register_resynchronises)
@@ -340,12 +397,12 @@ TEST(ims_brings_up_pdn_registers_and_tells_the_modem)
         if (m.command == IPC_GPRS_SET_APN_INFO) {
             auto p = m.as<ipc_gprs_set_apn_info_data>();
             profile = p && p->profile_id == IPC_GPRS_PROFILE_IMS && std::string(p->name) == "lte_ims" &&
-                      p->protocol == IPC_GPRS_PDP_TYPE_IPV6 && p->pcscf == IPC_GPRS_PCSCF_REQUEST_IPV6 &&
+                      p->protocol == IPC_GPRS_PDP_TYPE_IPV4V6 && p->pcscf == IPC_GPRS_PCSCF_REQUEST_IPV4V6 &&
                       std::string(p->apn) == "ims" && !defined;
         } else if (m.command == IPC_GPRS_DEFINE_PDP_CONTEXT) {
             auto d = m.as<ipc_gprs_define_pdp_context_ext_data>();
-            defined = d && d->cid == 1 && d->type == IPC_GPRS_PDP_TYPE_IPV6 &&
-                      d->pcscf == IPC_GPRS_PCSCF_REQUEST_IPV6 && std::string(d->apn) == "ims";
+            defined = d && d->cid == 1 && d->type == IPC_GPRS_PDP_TYPE_IPV4V6 &&
+                      d->pcscf == IPC_GPRS_PCSCF_REQUEST_IPV4V6 && std::string(d->apn) == "ims";
         }
     CHECK(profile && defined);
     // Activated as the IMS PDN (mode 3), else the modem's voice engine
@@ -393,6 +450,36 @@ TEST(ims_brings_up_pdn_registers_and_tells_the_modem)
     CHECK(net == nullptr || ims.endpoint() == nullptr);
     CHECK(!ims.calls().attached() && !ims.calls().dial("+420603123456"));
     CHECK(ims.status().find("no voice over PS") != std::string::npos);
+}
+
+// Networks that have only one address type for IMS
+TEST(ims_finds_the_address_type)
+{
+    for (uint8_t only : {IPC_GPRS_PDP_TYPE_IPV4, IPC_GPRS_PDP_TYPE_IPV6}) {
+        EventLoop loop;
+        FakeModem fake{loop};
+        Modem modem{loop, fake.fmtFd(), fake.rfsFd()};
+        Sim sim{modem};
+        Network network{modem};
+        Data data{modem, DataLinks::none()};
+        for (uint8_t t : {IPC_GPRS_PDP_TYPE_IPV4, IPC_GPRS_PDP_TYPE_IPV6, IPC_GPRS_PDP_TYPE_IPV4V6})
+            if (t != only)
+                fake.refusedPdpTypes.insert(t);
+        Ims::Options o;
+        o.profile = defaultProfile();
+        o.pdnRetry = std::chrono::seconds(60);  // found without waiting
+        bool up = false;
+        Ims ims(modem, sim, network, data,
+                [&](const DataCall &) {
+                    up = true;
+                    return std::unique_ptr<ImsNetwork>();
+                },
+                o);
+        fake.boot();
+        ims.setEnabled(true);
+        CHECK(loop.runUntil([&] { return up; }, std::chrono::seconds(5)));
+        CHECK(fake.pdpTypes[o.pdnCid] == only);
+    }
 }
 
 TEST(ims_registers_through_a_wifi_tunnel)

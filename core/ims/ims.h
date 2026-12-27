@@ -140,6 +140,7 @@ private:
     Phase phase_ = Phase::Off;
     std::string why_ = "off";
     std::optional<ImsProfile> profile_;
+    unsigned pdnType_ = 0;  // the address type that worked, or is to be tried next
     std::optional<DataCall> pdn_;
     std::optional<Wlan> wlan_;
     std::unique_ptr<ImsNetwork> imsNetwork_;

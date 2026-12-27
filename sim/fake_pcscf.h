@@ -58,6 +58,9 @@ public:
     unsigned grantExpires = 3600;
     bool challengeRefresh = false;  // challenge protected REGISTERs again
     std::string alg = "hmac-md5-96";
+    std::string ealg = "null";
+    bool noIpsec = false;         // no Security-Server, everything on the plain port
+    bool refuseSecAgree = false;  // 420 to a request that requires it
     uint32_t spiC = 0x5000, spiS = 0x6000;
     uint16_t portC, portS;  // protected ports, set from the plain one
 

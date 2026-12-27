@@ -18,6 +18,7 @@ ImsProfile telefonicaCz()
     p.ipv6 = true;
     p.pcscfPort = 5060;
     p.ipsec = true;
+    p.withoutIpsec = false;
     p.algorithms.encryption = {"null"};  // integrity only
     // European operators: the last three characters of the firmware
     // version; no template of its own, so the default one
@@ -37,16 +38,6 @@ ImsProfile telefonicaCz()
     p.conferenceUri = "sip:mmtel@conf-factory.ims.mnc002.mcc230.3gppnetwork.org";
     p.access = {{"lte", {"mmtel"}}};
     p.roaming = true;  // support_roaming
-    return p;
-}
-
-ImsProfile windTreIt()
-{
-    // No operator settings known: IR.92's values, found to register
-    ImsProfile p = defaultProfile();
-    p.name = "WindTre IT";
-    p.plmns = {"22288"};
-    p.access = {{"lte", {"mmtel"}}};
     return p;
 }
 
@@ -82,13 +73,15 @@ ImsProfile defaultProfile()
 {
     ImsProfile p;
     p.name = "IR.92 default";
+    // IR.92 2.2.2: both have to be offered, the P-CSCF picks
+    p.algorithms.encryption = {"aes-cbc", "null"};
     return p;
 }
 
 namespace {
 const std::vector<ImsProfile> &profiles()
 {
-    static const std::vector<ImsProfile> all{telefonicaCz(), windTreIt()};
+    static const std::vector<ImsProfile> all{telefonicaCz()};
     return all;
 }
 }  // namespace
@@ -108,6 +101,12 @@ const ImsProfile *profileForImsi(const std::string &imsi)
             if (imsi.starts_with(plmn))
                 return &p;
     return nullptr;
+}
+
+ImsProfile profileForSim(const std::string &imsi)
+{
+    const ImsProfile *own = profileForImsi(imsi);
+    return own ? *own : defaultProfile();
 }
 
 }  // namespace shannond::ims

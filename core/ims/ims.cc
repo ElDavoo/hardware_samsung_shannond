@@ -237,9 +237,9 @@ std::optional<ImsProfile> Ims::currentProfile() const
     if (options_.profile)
         return options_.profile;
     // The SIM's operator decides, not the network the phone is on
-    if (const ImsProfile *p = profileForImsi(sim_.imsi()))
-        return *p;
-    return std::nullopt;
+    if (sim_.imsi().empty())
+        return std::nullopt;
+    return profileForSim(sim_.imsi());
 }
 
 bool Ims::wanted(std::string &why) const
@@ -347,7 +347,8 @@ void Ims::connectPdn(const ImsProfile &profile)
     notify();
     DataProfile p;
     p.apn = profile.apn;
-    p.protocol = profile.ipv6 ? IpProtocol::Ipv6 : IpProtocol::Ipv4v6;
+    static constexpr IpProtocol kTypes[] = {IpProtocol::Ipv4v6, IpProtocol::Ipv6, IpProtocol::Ipv4};
+    p.protocol = profile.ipv6 ? IpProtocol::Ipv6 : kTypes[pdnType_ % 3];
     p.ims = true;
     auto alive = alive_;
     const unsigned cid = options_.pdnCid;
@@ -360,7 +361,15 @@ void Ims::connectPdn(const ImsProfile &profile)
             return;
         }
         if (!call) {
+            // The modem's cause does not say that the address type is the
+            // reason: try each at once, then wait
             phase_ = Phase::Off;
+            if (!profile_->ipv6 && ++pdnType_ % 3) {
+                log("IMS PDN failed (cause " + std::to_string(data_.lastFailCause(cid)) + "), trying " +
+                    (pdnType_ % 3 == 1 ? "IPv6" : "IPv4") + " only");
+                evaluate();
+                return;
+            }
             why_ = "IMS PDN failed (cause " + std::to_string(data_.lastFailCause(cid)) + "), again in " +
                    std::to_string(options_.pdnRetry.count()) + " s";
             log(why_);

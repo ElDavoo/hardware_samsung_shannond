@@ -280,10 +280,10 @@ void FakePcscf::challenge(const SipMessage &m, int fd, const Endpoint &to, bool 
     nonces_[c.nonce] = c;
     challenges++;
 
-    if (!openProtected())
+    if (!noIpsec && !openProtected())
         return;
     // The UE's offer (any entry: they share SPIs and ports)
-    if (auto client = m.header("Security-Client")) {
+    if (auto client = m.header("Security-Client"); client && !noIpsec) {
         if (auto offer = SecurityMechanism::parse(*client)) {
             lastOfferSpiC = offer->spiC;
             SaSet ue;
@@ -299,7 +299,8 @@ void FakePcscf::challenge(const SipMessage &m, int fd, const Endpoint &to, bool 
     SipMessage r = m.makeResponse(401, "Unauthorized");
     r.add("WWW-Authenticate", "Digest realm=\"ims.mnc002.mcc230.3gppnetwork.org\",nonce=\"" + c.nonce +
                                   "\",algorithm=AKAv1-MD5,qop=\"auth\"");
-    r.add("Security-Server", "ipsec-3gpp;q=0.1;alg=" + alg + ";ealg=null;spi-c=" + std::to_string(spiC) +
+    if (!noIpsec)
+        r.add("Security-Server", "ipsec-3gpp;q=0.1;alg=" + alg + ";ealg=" + ealg + ";spi-c=" + std::to_string(spiC) +
                                  ";spi-s=" + std::to_string(spiS) + ";port-c=" + std::to_string(portC) +
                                  ";port-s=" + std::to_string(portS));
     sendTo(fd, to, r);
@@ -330,6 +331,12 @@ void FakePcscf::handle(const SipMessage &m, int fd, const Endpoint &from)
     if (m.method() == "REGISTER") {
         if (failStatus) {
             sendTo(fd, to, m.makeResponse(failStatus, "Failed"));
+            return;
+        }
+        if (refuseSecAgree && m.header("Require").value_or("").find("sec-agree") != std::string::npos) {
+            auto r = m.makeResponse(420, "Bad Extension");
+            r.add("Unsupported", "sec-agree");
+            sendTo(fd, to, r);
             return;
         }
         unsigned expires = 0;
@@ -372,14 +379,14 @@ void FakePcscf::handle(const SipMessage &m, int fd, const Endpoint &from)
         std::string ha2 = md5Hex("REGISTER:" + fields["uri"]);
         std::string expected = md5Hex(ha1 + ":" + c.nonce + ":" + fields["nc"] + ":" + fields["cnonce"] +
                                       ":auth:" + ha2);
-        if (expected != fields["response"] || !onProtected) {
+        if (expected != fields["response"] || (!onProtected && !noIpsec)) {
             sendTo(fd, to, m.makeResponse(403, "Forbidden"));
             return;
         }
         // 33.203: the protected REGISTER repeats the Security-Client the
         // SAs were made from
         auto client = SecurityMechanism::parse(m.header("Security-Client").value_or(""));
-        if (!client || (lastOfferSpiC && client->spiC != lastOfferSpiC && !refresh)) {
+        if (!noIpsec && (!client || (lastOfferSpiC && client->spiC != lastOfferSpiC && !refresh))) {
             SipMessage bad = m.makeResponse(400, "Bad Request");
             bad.add("Warning", "399 pcscf \"Security-Client missing or changed\"");
             sendTo(fd, to, bad);

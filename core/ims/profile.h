@@ -19,10 +19,16 @@ struct ImsProfile {
     std::string name;
     std::vector<std::string> plmns;  // MCC MNC, e.g. "23002"
     std::string apn = "ims";
-    bool ipv6 = true;
+    // The IMS PDN's address type: both, and the network picks; `ipv6` asks
+    // for that only
+    bool ipv6 = false;
     uint16_t pcscfPort = 5060;
     uint16_t localPort = 5060;  // our unprotected port (0: any)
     bool ipsec = true;
+    // Some networks have no IPsec towards the phone (they answer without a
+    // Security-Server, or refuse sec-agree). Then go on without: the PDN is
+    // encrypted by LTE, or by the tunnel to the ePDG
+    bool withoutIpsec = true;
     // The protected ports (33.203 7.1) as the stock stack picks them: a
     // counter from here that steps by 100 for every new registration;
     // server port = counter, client port = counter + 1
@@ -76,11 +82,13 @@ struct DeviceInfo {
 // The User-Agent as the stock app builds it (buildUserAgentString)
 std::string userAgentFor(const ImsProfile &profile, const DeviceInfo &device);
 
-// The profile of a network, or nullptr: VoLTE only where it is known to work
+// The profile of a network with settings of its own, or nullptr
 const ImsProfile *profileFor(const std::string &plmn);
-// The profile of the SIM's operator (its IMSI starts with the PLMN)
+// The same for the SIM's operator (its IMSI starts with the PLMN)
 const ImsProfile *profileForImsi(const std::string &imsi);
-// IR.92 defaults, for tests and for trying an unknown network by hand
+// IR.92's values, for every other operator
 ImsProfile defaultProfile();
+// What to use for a SIM: its operator's own settings, or the default
+ImsProfile profileForSim(const std::string &imsi);
 
 }  // namespace shannond::ims

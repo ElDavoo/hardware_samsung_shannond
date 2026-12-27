@@ -169,6 +169,9 @@ void FakeModem::readFmt()
         auto m = decodeFmt({buffer, static_cast<size_t>(n)});
         if (m) {
             received.push_back(*m);
+            if (m->command == IPC_GPRS_DEFINE_PDP_CONTEXT)
+                if (auto d = m->as<ipc_gprs_define_pdp_context_ext_data>())
+                    pdpTypes[d->cid] = d->type;
             handle(*m);
         }
     }
@@ -743,6 +746,13 @@ void FakeModem::handle(const Message &r)
         status.cid = set->cid;
         status.status = set->enable ? IPC_GPRS_STATUS_ENABLED : IPC_GPRS_STATUS_NOT_ENABLED;
         if (!set->enable) {
+            send(IPC_GPRS_CALL_STATUS, IPC_TYPE_NOTI, toBytes(status));
+            return;
+        }
+
+        if (set->enable == IPC_GPRS_PDP_CONTEXT_ACTIVATE_IMS && refusedPdpTypes.count(pdpTypes[set->cid])) {
+            status.status = IPC_GPRS_STATUS_NOT_ENABLED;
+            status.fail_cause = IPC_GPRS_FAIL_CAUSE_ACT_REJ_UNSPECIFIED;
             send(IPC_GPRS_CALL_STATUS, IPC_TYPE_NOTI, toBytes(status));
             return;
         }

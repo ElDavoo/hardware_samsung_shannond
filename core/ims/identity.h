@@ -30,6 +30,8 @@ std::optional<ImsIdentity> identityFromImsi(const std::string &imsi, unsigned mn
 std::optional<std::string> isimTlv(const Bytes &data);
 // The MNC length from the USIM's EF_AD (TS 31.102 4.2.18), 0 if not there
 unsigned mncLengthFromAd(const Bytes &ad);
+// For cards that do not say it: 3 in the countries that only use 3 digits
+unsigned mncLengthFor(const std::string &imsi);
 
 // +sip.instance: the IMEI as a URN (23.003 13.8, RFC 7254)
 std::string instanceId(const std::string &imei);

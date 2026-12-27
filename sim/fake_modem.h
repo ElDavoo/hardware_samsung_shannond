@@ -54,6 +54,8 @@ public:
 
     std::vector<Message> received;         // every IPC request
     std::vector<RfsMessage> rfsReceived;   // every RFS answer
+    std::set<uint8_t> refusedPdpTypes;     // the network refuses these for IMS
+    std::map<uint8_t, uint8_t> pdpTypes;   // of each context
     std::set<uint8_t> acceptedModes{0x01, 0x02, 0x08};
     // Send RFS messages in pieces of this size, as the real modem's long
     // ones arrive (0: whole)

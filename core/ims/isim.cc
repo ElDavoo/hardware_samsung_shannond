@@ -95,7 +95,7 @@ void fromImsi(Sim &sim, const std::string &plmn, std::function<void(std::optiona
                const std::string &imsi = sim.imsi();
                if (!mnc && (plmn.size() == 5 || plmn.size() == 6) && imsi.rfind(plmn, 0) == 0)
                    mnc = plmn.size() - 3;
-               done(identityFromImsi(imsi, mnc ? mnc : 2));
+               done(identityFromImsi(imsi, mnc ? mnc : mncLengthFor(imsi)));
            });
 }
 
