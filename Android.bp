@@ -57,12 +57,10 @@ cc_library_static {
     shared_libs: ["libcrypto"],
 }
 
-cc_binary {
-    name: "android.hardware.radio-service.a3y17lte",
+cc_defaults {
+    name: "shannond_radio_service_defaults",
     defaults: ["shannond_defaults"],
     relative_install_path: "hw",
-    init_rc: ["frontends/aidl/android.hardware.radio-service.a3y17lte.rc"],
-    vintf_fragments: ["frontends/aidl/android.hardware.radio-service.a3y17lte.xml"],
     srcs: [
         "frontends/aidl/Codec.cpp",
         "frontends/aidl/RadioConfig.cpp",
@@ -95,4 +93,18 @@ cc_binary {
         "libcrypto",
         "liblog",
     ],
+}
+
+cc_binary {
+    name: "android.hardware.radio-service.a3y17lte",
+    defaults: ["shannond_radio_service_defaults"],
+    init_rc: ["frontends/aidl/android.hardware.radio-service.a3y17lte.rc"],
+    vintf_fragments: ["frontends/aidl/android.hardware.radio-service.a3y17lte.xml"],
+}
+
+cc_binary {
+    name: "android.hardware.radio-service.gtaxllte",
+    defaults: ["shannond_radio_service_defaults"],
+    init_rc: ["frontends/aidl/android.hardware.radio-service.gtaxllte.rc"],
+    vintf_fragments: ["frontends/aidl/android.hardware.radio-service.gtaxllte.xml"],
 }
