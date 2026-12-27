@@ -1,0 +1,34 @@
+# Gateways for Wi-Fi calling (ePDG) of operators that do not use the name of TS 23.003 for their own code:
+# name, then network codes. Facts from the CC0 data of https://github.com/open-carrier-data/open-carrier-data
+epdg.epc.mnc016.mcc204.pub.3gppnetwork.org 20420
+epdg.epc.mnc008.mcc204.pub.3gppnetwork.org 20469
+epdg.telco.telenet-ops.be 20605 20620
+epdg.epc.mnc007.mcc214.pub.3gppnetwork.org 21405
+epdg.epc.mnc001.mcc222.pub.3gppnetwork.org 22207
+epdg.fastweb.it 22208
+epdg.epc.mnc003.mcc232.pub.3gppnetwork.org 23204 23207
+epdg.epc.mnc001.mcc238.pub.3gppnetwork.org 23810
+epdg.epc.mnc008.mcc240.pub.3gppnetwork.org 24006
+epdg.epc.mnc001.mcc262.pub.3gppnetwork.org 26206
+epdg.epc.mnc003.mcc268.pub.3gppnetwork.org 26897 26898 26899
+epdg.three.ie 27202 27205
+epdg.epc.mnc001.mcc228.pub.3gppnetwork.org 29501
+epdg.epc.mnc720.mcc302.pub.3gppnetwork.org 302320 302370 302721
+wo.vzwwo.com 310004 310590 310599 310890 311270 311280 311440 311480 314240 999480
+epdg.epc.mnc260.mcc310.pub.3gppnetwork.org 310026 310160 310200 310210 310220 310230 310240 310250 310270 310300 310310 310490 310530 310640 310660 310800 311490 311660 311882 312250
+epdg.epc.att.net 310030 310150 310170 310280 310380 310410 310560 310950 311180
+epdg.myawi.com 312130
+epdg.epc.firstnet.com 312670 313100 313110 313120 313130 313140
+epdg.epc.mnc390.mcc313.pub.3gppnetwork.org 313390
+epdg.ims.mnc020.mcc334.pub.3gppnetwork.org 334020
+epdg.epc.mnc050.mcc334.pub.3gppnetwork.org 334090 334130 334160
+vowifi.jio.com 405840 405854 405855 405856 405857 405858 405859 405860 405861 405862 405863 405864 405865 405866 405867 405868 405869 405870 405871 405872 405873 405874
+epdg.mobily.com.sa 42003
+epdg.epc.mnc002.mcc424.etisalat.ae 42402
+wlan.three.com.hk 45403
+epdg.epc.mnc001.mcc466.pub.3gppnetwork.org 46602 46603
+weconnect.globe.com.ph 51502
+epdg.epc.mnc001.mcc525.pub.3gppnetwork.org 52502
+epdg.mobileone.net.sg 52503
+epdg.ims.2degrees.net.nz 53024
+epdg.epc.mnc006.mcc724.pub.3gppnetwork.org 72410 72411 72423

@@ -93,9 +93,15 @@ WindTre's P-CSCF, for example, answers 494 to any request over the security asso
 that lacks `Security-Verify` and `Require`/`Proxy-Require: sec-agree`
 (RFC 3329), so every request carries them.
 
-Wi-Fi calling needs a tunnel to the operator's gateway,
-`epdg.epc.mncMNC.mccMCC.pub.3gppnetwork.org`. Android's own IKEv2 library can
-build it with the SIM; `tools/epdg` is a test program that does so.
+Wi-Fi calling needs a tunnel to the operator's gateway (ePDG). `tools/epdg`
+is a test program that builds it with Android's own IKEv2 library and the SIM;
+`run.sh auto SECONDS` finds the gateway: names that operators have of their
+own (`gateways.txt`, facts from the CC0 data of
+[open-carrier-data](https://github.com/open-carrier-data/open-carrier-data)),
+then the standard one, `epdg.epc.mncMNC.mccMCC.pub.3gppnetwork.org`
+(127.0.0.1 as answer means that there is none), each with the SIM alone
+(EAP-AKA only) and with a certificate. Try it with your own operator's gateway
+only: the login carries the subscriber's number.
 `ims wlan IFACE PCSCF,PCSCF` then registers through its interface. WindTre's
 gateway wants IKEv2 with EAP-AKA only (it proves itself through the SIM, not
 with a certificate: `IKE_OPTION_EAP_ONLY_AUTH`) and calls itself by another name than the access
