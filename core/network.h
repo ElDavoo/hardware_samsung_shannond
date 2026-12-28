@@ -102,11 +102,16 @@ public:
     // Whether anyone looks at the screen: the modem sends less while not
     void setScreenOn(bool on);
 
+    // Whether the tablet is held at the modem's antenna: the modem then
+    // transmits with less power (SAR). Sent again when the radio comes up
+    void setGrip(bool near);
+
 private:
     void powerUp();
     void regist(const Message &message);
     void probeNext(uint8_t bit, uint8_t accepted, std::function<void(uint8_t)> done);
     void notify();
+    void sendGrip();
 
     Modem &modem_;
     bool ready_ = false;
@@ -123,6 +128,7 @@ private:
     LteSignal lte_;
     uint8_t modes_ = 0;
     std::optional<bool> screenOn_;
+    std::optional<bool> grip_;
     std::vector<SearchDone> searches_;
     std::vector<std::function<void()>> changed_;
     std::vector<std::function<void()>> readyCallbacks_;

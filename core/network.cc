@@ -91,6 +91,8 @@ Network::Network(Modem &modem) : modem_(modem)
     modem_.onMessage(IPC_PWR_PHONE_STATE, [this](const Message &m) {
         if (auto s = m.as<ipc_pwr_phone_state_response_data>()) {
             radioOn_ = s->state == IPC_PWR_PHONE_STATE_RESPONSE_NORMAL;
+            if (radioOn_)
+                sendGrip();
             notify();
         }
     });
@@ -432,6 +434,23 @@ void Network::setScreenOn(bool on)
     screenOn_ = on;
     modem_.log("screen %s", on ? "on" : "off");
     modem_.event(IPC_MISC_SCREEN_STATE, Bytes{static_cast<uint8_t>(on ? 1 : 0)});
+}
+
+void Network::setGrip(bool near)
+{
+    if (grip_ == near)
+        return;
+    grip_ = near;
+    modem_.log("grip sensor %s", near ? "near" : "far");
+    sendGrip();
+}
+
+void Network::sendGrip()
+{
+    if (!grip_)
+        return;
+    // A set of reasons to lower the power, 32 bits; bit 0 is the grip sensor
+    modem_.event(IPC_MISC_GRIP_STATUS, Bytes{static_cast<uint8_t>(*grip_ ? 1 : 0), 0, 0, 0});
 }
 
 }  // namespace shannond

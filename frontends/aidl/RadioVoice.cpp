@@ -2,6 +2,7 @@
 #include "frontends/aidl/Services.h"
 
 #include "frontends/aidl/Codec.h"
+#include "frontends/aidl/Property.h"
 
 #include <cstdio>
 #include <functional>
@@ -65,24 +66,6 @@ uint8_t callVolume()
 {
     return static_cast<uint8_t>(
             ::android::base::GetUintProperty<unsigned int>(kCallVolumeProperty, 4, kMaxCallVolume));
-}
-
-// Runs fn now and after every change of the property, for as long as the
-// service runs
-void follow(const char *property, std::function<void()> fn)
-{
-    std::thread([property, fn = std::move(fn)] {
-        uint32_t global = 0;
-        uint32_t serial = 0;
-        for (;;) {
-            fn();
-            // Until the property exists, any property change wakes this
-            if (const prop_info *info = __system_property_find(property))
-                __system_property_wait(info, serial, &serial, nullptr);
-            else
-                __system_property_wait(nullptr, global, &global, nullptr);
-        }
-    }).detach();
 }
 
 }  // namespace

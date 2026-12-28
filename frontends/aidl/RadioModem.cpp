@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "frontends/aidl/Services.h"
 
+#include <android-base/properties.h>
+
+#include "frontends/aidl/Property.h"
+
 #include <aidl/android/hardware/radio/RadioAccessFamily.h>
 
 namespace shannond::hal {
@@ -27,11 +31,29 @@ modem::RadioState radioState(Core &core)
     return core.network.radioOn() ? modem::RadioState::ON : modem::RadioState::OFF;
 }
 
+// "1" while the tablet is held at the modem's antenna, "0" while not. Written by
+// the device's grip sensor service; devices without one have no such property
+constexpr const char *kGripProperty = "vendor.radio.grip";
+
+void tellGrip(Core &core)
+{
+    const std::string value = ::android::base::GetProperty(kGripProperty, "");
+    if (!value.empty())
+        core.network.setGrip(value == "1");
+}
+
 }  // namespace
 
 RadioModem::RadioModem(std::shared_ptr<Stack> stack) : stack_(std::move(stack))
 {
+    follow(kGripProperty, [stack = stack_] {
+        stack->post([](Core *core) {
+            if (core)
+                tellGrip(*core);
+        });
+    });
     stack_->onReady([this](Core &core) {
+        tellGrip(core);
         announce(core);
         core.network.onChanged([this, &core] {
             if (core.network.radioOn() != lastRadioOn_) {

@@ -340,6 +340,22 @@ TEST(screen_state_goes_to_the_modem_as_an_event)
     CHECK(s.loop.runUntil([&] { return radio.has_value(); }));
 }
 
+TEST(the_modem_hears_about_the_grip_sensor_and_again_when_the_radio_comes_up)
+{
+    Stack s;
+    CHECK(s.booted());
+    s.network.setGrip(true);
+    s.network.setGrip(true);
+    CHECK(s.loop.runUntil([&] { return s.fake.count(IPC_MISC_GRIP_STATUS) == 1; }));
+    for (auto &m : s.fake.received)
+        if (m.command == IPC_MISC_GRIP_STATUS)
+            CHECK(m.type == IPC_TYPE_EVENT && m.data == (Bytes{1, 0, 0, 0}));
+    // The radio comes up: said again
+    std::optional<bool> radio;
+    s.network.setRadioPower(true, [&](bool ok) { radio = ok; });
+    CHECK(s.loop.runUntil([&] { return radio.has_value() && s.fake.count(IPC_MISC_GRIP_STATUS) == 2; }));
+}
+
 TEST(limited_service_is_a_refused_registration)
 {
     // As the stock RIL reads it; the front end turns it into emergency-only
